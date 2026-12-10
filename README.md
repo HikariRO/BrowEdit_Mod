@@ -339,3 +339,10 @@ ni crear suelo sobre huecos. El diagnostico muestra la mejor conectividad
 reparada y el numero de regiones grandes. La prueba real verifica mascaras
 derivadas, no ejecuta la remodelacion completa con modelos ni renderizado.
 Se mantiene la instalacion fija HRO_BrowEdit y el paquete update.
+
+
+## v3.682: remodelacion progresiva
+
+La busqueda comienza desde la distribucion original y traslada o intercambia grupos rigidos sin romper las uniones protegidas. Cada movimiento debe conservar la topologia GAT, simulando el cierre de uniones nuevas incompatibles. Los movimientos rechazados no alteran el candidato. Se permite una diferencia menor que la solicitada hasta el minimo de intensidad 10, nunca una copia ni una relajacion de la validacion de navegacion. La busqueda por macro-regiones sigue disponible y los candidatos pasan las comprobaciones GND/GAT y RSW existentes antes de publicar archivos. La busqueda progresiva tiene presupuesto y limite temporal propios; el diagnostico de fallo incluye movimientos seguros y diferencia alcanzada.
+
+La prueba automatica utiliza rejillas sinteticas y la mascara GAT de ein_dun02; no sustituye una prueba completa en Windows con los modelos y alturas originales. Se conserva el paquete update dentro de HRO_BrowEdit.
