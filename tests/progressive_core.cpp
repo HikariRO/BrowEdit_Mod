@@ -36,6 +36,23 @@ int main(){
     assert(result.candidates==again.candidates);
     auto rejected=search(w,g,3,3,30,14,rng,[](const Layout&){return false;},[]{return false;});
     assert(rejected.candidates.empty()&&rejected.accepted==0);
+    // A conservative but safe reconstruction must reach final validation,
+    // even when a requested 18% cannot be achieved. Strict mode rejects it.
+    std::vector<int> small(25,1);
+    auto sg=fixedGroups(small,{});
+    auto restricted=[&](const Layout& l){return hro_remake::novelty(l,small,5)<=10;};
+    std::mt19937 lowSeed(1922399208);
+    auto low=search(small,sg,5,5,18,5,lowSeed,restricted,[]{return false;});
+    assert(!low.candidates.empty()&&low.best>=5&&low.best<=10);
+    for(const auto& l:low.candidates)assert(restricted(l)&&hro_remake::novelty(l,small,5)>=5);
+    std::mt19937 strictSeed(1922399208);
+    auto strict=search(small,sg,5,5,18,18,strictSeed,restricted,[]{return false;});
+    assert(strict.candidates.empty()&&strict.best==low.best);
+    // Exact progress: 2 cells in 1000 can be meaningful even when rounded to 0%.
+    std::vector<int> tiny(10,1);tiny[0]=1000;
+    Layout tinyIds(10);std::iota(tinyIds.begin(),tinyIds.end(),0);
+    std::swap(tinyIds[1],tinyIds[2]);
+    assert(changedMass(tinyIds,tiny,10)==2&&hro_remake::novelty(tinyIds,tiny,10)==0);
     // Real mine GAT, padded to fragment boundaries; no reserved border paths.
     constexpr int size=320,block=32,cols=10;
     std::vector<unsigned char> mine(size*size,0);
@@ -51,6 +68,7 @@ int main(){
     auto unchanged=scanLayout(identity,cols,cols,block,mine,no);
     assert(unchanged.total==original.total&&unchanged.largest==original.largest&&unchanged.major==1);
     auto mineCheck=[&](const Layout& l){return hro_topology::acceptable(original,scanLayout(l,cols,cols,block,mine,join));};
-    auto mineResult=search(weights,fixedGroups(weights,{}),cols,cols,18,14,rng,mineCheck,[]{return false;},1200);
-    for(const auto& l:mineResult.candidates)assert(mineCheck(l)&&hro_remake::novelty(l,weights,cols)>=14);
+    auto mineResult=search(weights,fixedGroups(weights,{}),cols,cols,18,5,rng,mineCheck,[]{return false;},2400);
+    assert(!mineResult.candidates.empty());
+    for(const auto& l:mineResult.candidates)assert(mineCheck(l)&&hro_remake::novelty(l,weights,cols)>=5);
 }

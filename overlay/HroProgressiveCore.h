@@ -3,6 +3,7 @@
 #include "HroRemakeCore.h"
 #include "HroSearchCore.h"
 #include <numeric>
+#include <map>
 #include <random>
 #include <set>
 namespace hro_progressive {
@@ -93,49 +94,82 @@ hro_topology::Stats scanLayout(const Layout& layout,int cols,int rows,int bs,
     }
     return hro_topology::scan(w,h,walk);
 }
+// Exact mass outside the dominant translation, not a rounded percentage.
+// Small safe improvements must not be discarded just because the integer
+// percentage remains unchanged.
+inline long long changedMass(const Layout& layout,const std::vector<int>& weights,int cols) {
+    std::map<std::pair<int,int>,long long> offsets;
+    long long total=0,largest=0;
+    for(int d=0;d<int(layout.size());++d){
+        const int s=layout[d];
+        if(weights[s]<=0)continue;
+        total+=weights[s];
+        auto& m=offsets[{d%cols-s%cols,d/cols-s/cols}];
+        m+=weights[s];largest=(std::max)(largest,m);
+    }
+    return total-largest;
+}
 struct Result {std::vector<Layout> candidates;int trials=0,accepted=0,best=0;};
 // Start at identity; accept only topology-preserving, genuinely different
-// intermediate layouts. Restart with different seeded proposals. Keep the
-// best snapshot per restart; never return the source as a successful remake.
+// intermediate layouts. Accumulate safe improvements across rounds, with
+// periodic restarts; never return the source as a successful remake.
 template<class Check,class Stop>
 Result search(const std::vector<int>& weights,const std::vector<Layout>& groups,
-    int cols,int rows,int target,int floor,std::mt19937& rng,Check check,Stop stop,int budget=480) {
+    int cols,int rows,int target,int floor,std::mt19937& rng,Check check,Stop stop,int budget=2400) {
     Result out;
     if(cols<=0||rows<=0||weights.size()!=std::size_t(cols)*rows||groups.size()<2||budget<1)return out;
     Layout identity(weights.size()),groupOf(weights.size(),-1);
     std::iota(identity.begin(),identity.end(),0);
     for(int g=0;g<int(groups.size());++g)for(int s:groups[g])groupOf[s]=g;
-    std::set<Layout> emitted;
-    const int restarts=6,perRun=(std::max)(1,budget/restarts);
+    std::set<Layout> seen,emitted;
+    Layout elite=identity;
+    long long eliteMass=0;
+    const int restarts=8,perRun=(std::max)(1,budget/restarts);
+    auto remember=[&](const Layout& l){
+        if(hro_remake::novelty(l,weights,cols)<floor)return;
+        if(!emitted.insert(hro_remake::terrainKey(l,weights)).second)return;
+        out.candidates.push_back(l);
+    };
     for(int run=0;run<restarts&&out.trials<budget&&!stop();++run){
-        Layout current=identity;int novelty=0;
-        std::set<Layout> tried;
+        // Keep cumulative improvements in most rounds; periodically restart
+        // from the original to escape an unproductive branch.
+        Layout current=run%4==3?identity:elite;
+        long long mass=changedMass(current,weights,cols);
+        Layout localBest=current;long long localMass=mass;
         for(int step=0;step<perRun&&out.trials<budget&&!stop();++step){
             int a=int(rng()%groups.size()),dx=0,dy=0;
-            if(step%3==0){
+            if(step%5<3){
                 int b=int(rng()%groups.size());
                 auto i=std::find(current.begin(),current.end(),groups[a].front());
                 auto j=std::find(current.begin(),current.end(),groups[b].front());
                 int p=int(i-current.begin()),q=int(j-current.begin());
                 dx=q%cols-p%cols;dy=q/cols-p/cols;
             }else{
-                dx=int(rng()%7)-3;dy=int(rng()%7)-3;
+                dx=int(rng()%9)-4;dy=int(rng()%9)-4;
             }
             auto next=move(current,weights,groups,groupOf,cols,rows,a,dx,dy);
             if(next.empty())continue;
-            int n=hro_remake::novelty(next,weights,cols);
-            if(n<=novelty||!tried.insert(next).second)continue;
+            const long long n=changedMass(next,weights,cols);
+            // Equal-mass rearrangements may unlock a later improvement.
+            // Never undo the best snapshot or revisit an examined layout.
+            if(n<mass||n==0||!seen.insert(next).second)continue;
             ++out.trials;
             if(!check(next))continue;
-            current=std::move(next);novelty=n;++out.accepted;out.best=(std::max)(out.best,n);
-            if(n>=target)break;
+            current=std::move(next);mass=n;++out.accepted;
+            const int novelty=hro_remake::novelty(current,weights,cols);
+            out.best=(std::max)(out.best,novelty);
+            if(mass>localMass){localBest=current;localMass=mass;}
+            if(mass>eliteMass){elite=current;eliteMass=mass;}
+            if(novelty>=target){remember(current);break;}
         }
-        if(novelty>=floor&&emitted.insert(hro_remake::terrainKey(current,weights)).second)
-            out.candidates.push_back(std::move(current));
+        remember(localBest);
     }
+    remember(elite);
     std::stable_sort(out.candidates.begin(),out.candidates.end(),[&](const Layout& a,const Layout& b){
-        return hro_remake::novelty(a,weights,cols)>hro_remake::novelty(b,weights,cols);
+        return changedMass(a,weights,cols)>changedMass(b,weights,cols);
     });
+    // Preserve some room for the original macro-region search.
+    if(out.candidates.size()>4)out.candidates.resize(4);
     return out;
 }
 }
