@@ -222,3 +222,30 @@ uniones nuevas se reparan. Se protege el nombre del mapa fuente. Si no hay
 una distribucion suficientemente distinta y viable, se cancela y se restaura
 la salida anterior. No se garantiza una reconstruccion para todas las semillas.
 Las pruebas de diversidad y aperturas se ejecutan antes de compilar Windows.
+
+
+## Proteccion de estructuras y validacion final (v3.675)
+
+La deteccion de regiones utiliza continuidad geometrica del suelo y protege
+uniones atravesadas por las huellas de modelos largos que tengan su geometria
+renderizada disponible (por ejemplo, piezas de puentes, vias y edificios).
+El empaquetado exige contacto real de suelo y aperturas compatibles para
+anexar regiones transitables; ya no acepta el mero contacto entre bloques.
+Sigue siendo una aproximacion por regiones sobre una rejilla: no identifica
+semanticamente todos los modelos ni garantiza reconstruir una red ferroviaria.
+
+Las conexiones automaticas se limitan a 12 celdas GAT y a un desnivel local
+acotado. No se rellenan grandes cavidades encerradas; se evita aplanar el
+suelo existente durante las conexiones. Se corrige el desfase de una celda
+en la asignacion de modelos y se invalida su cache de transformacion.
+Al terminar se oculta el panel de alturas.
+
+Antes de presentar el mapa se reutiliza el validador para comprobar errores,
+desniveles y navegacion con los tipos de rAthena. La superficie no puede perder
+mas del 3 %, crear nuevas islas visibles grandes o reducir significativamente
+la proporcion de su componente principal. Se exige conservar el 95 % de
+las celdas transitables visibles y no aumentar las regiones separadas ni las
+celdas sobre vacio respecto del original. Si no se alcanza la calidad exigida,
+se cancela y se restaura la salida anterior. No se promete generar un mapa
+para cualquier semilla o referencia. Pruebas independientes cubren los
+criterios de superficie, conectividad y uniones locales.
