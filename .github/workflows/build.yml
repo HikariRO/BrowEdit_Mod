@@ -121,8 +121,8 @@ jobs:
         shell: pwsh
         run: |
           $archive = "HikariRO-BrowEdit-Mod-v3.679.zip"
-          Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           $update = "HikariRO-BrowEdit-Mod-v3.679-update.zip"
+          Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           foreach ($file in @($archive, $update)) {
@@ -131,9 +131,13 @@ jobs:
               $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
               if ($names -notcontains "HRO_BrowEdit/HRO_BrowEdit.exe" -or
                   @($names | Where-Object { $_ -notlike "HRO_BrowEdit/*" }).Count -ne 0 -or
-                  @($names | Where-Object { $_ -match '(^|/)(config\.json|imgui\.ini)
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
-          "$hash  $archive" | Set-Content "$archive.sha256" -Encoding ascii
+                  @($names | Where-Object { $_ -match '(^|/)(config\.json|imgui\.ini)$' }).Count -ne 0) {
+                throw "Invalid package layout: $file"
+              }
+            } finally { $zip.Dispose() }
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            "$hash  $file" | Set-Content "$file.sha256" -Encoding ascii
+          }
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -146,37 +150,9 @@ jobs:
           $notes = @"
           HikariRO BrowEdit Mod v3.679
 
-          Descarga oficial compilada automáticamente desde el código público.
-          El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe. Para actualizar una instalacion existente, usar el ZIP update y extraerlo en la carpeta padre. No incluye config.json ni imgui.ini.
-          Se incluyen los archivos SHA-256.
-          "@
-          if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
-            gh release upload $tag $archive "$archive.sha256" $update "$update.sha256" --clobber --repo $env:GITHUB_REPOSITORY
-          } else {
-            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.679" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
-          }
- }).Count -ne 0) {
-                throw "Invalid package layout: $file"
-              }
-            } finally { $zip.Dispose() }
-          }
-          $updateHash = (Get-FileHash $update -Algorithm SHA256).Hash.ToLower()
-          "$updateHash  $update" | Set-Content "$update.sha256" -Encoding ascii
-          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
-          "$hash  $archive" | Set-Content "$archive.sha256" -Encoding ascii
-
-      - name: Publish GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = "v3.679"
-          $archive = "HikariRO-BrowEdit-Mod-v3.679.zip"
-          $notes = @"
-          HikariRO BrowEdit Mod v3.679
-
-          Descarga oficial compilada automáticamente desde el código público.
-          Se incluye el archivo SHA-256 para verificar la integridad del ZIP.
+          El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe.
+          Para actualizar una instalacion existente, usar el ZIP update y extraerlo en la carpeta padre.
+          No incluye config.json ni imgui.ini. Se incluyen archivos SHA-256.
           "@
           if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
             gh release upload $tag $archive "$archive.sha256" $update "$update.sha256" --clobber --repo $env:GITHUB_REPOSITORY
