@@ -203,3 +203,22 @@ archivos ni una prueba de navegación dentro del juego.
 El núcleo de navegación tiene pruebas C++ independientes ejecutadas antes de
 la compilación de Windows. La capa de validación se añade después del parche
 histórico para mantener intactos los generadores existentes.
+
+
+## Remodelacion estructural (v3.674)
+
+La intensidad exige una diferencia real entre regiones, ponderada por la
+superficie visible. Traslaciones globales y permutaciones de bloques vacios no
+cuentan; el umbral varia del 14 al 35 %. Se elimina el respaldo que solo movia
+una region pequena. El ensamblaje explora ordenes y posiciones reproducibles
+con la semilla, compara aperturas GAT enfrentadas y descarta candidatos
+duplicados. La conectividad previa a reparaciones se ajusta a la intensidad;
+se conserva la validacion de conectividad final y se exige retener al menos
+el 90 % del numero original de celdas tipo 0 sobre suelo visible.
+
+Los margenes se alinean sin descartar los restos de dimensiones no multiples
+del bloque. Se conservan las alturas originales de las regiones; solo las
+uniones nuevas se reparan. Se protege el nombre del mapa fuente. Si no hay
+una distribucion suficientemente distinta y viable, se cancela y se restaura
+la salida anterior. No se garantiza una reconstruccion para todas las semillas.
+Las pruebas de diversidad y aperturas se ejecutan antes de compilar Windows.
