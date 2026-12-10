@@ -143,10 +143,16 @@ replace("if (candidates.empty())\n\t\treturn failRemake((i18n::spanish ?",
 replace("const int finalists = std::min(128, (int)candidates.size());",
         "const int finalists = std::min(24, (int)candidates.size());")
 s=prefix+s+suffix
-# Finish localizing the popup, without modifying its stable ImGui ID.
+# OpenPopup and BeginPopupModal must use the exact same label/ID.
+# In this ImGui version the ### suffix is not equivalent to the old bare ID.
+# Keep the translated title but share the label at both call sites.
+popup_label = 'i18n::spanish ? "Remodelar mapa###RemakeMapPopup" : "Remake map###RemakeMapPopup"'
+replace('ImGui::OpenPopup("RemakeMapPopup")',
+        'ImGui::OpenPopup(' + popup_label + ')')
 replace('ImGui::BeginPopupModal("RemakeMapPopup", nullptr, ImGuiWindowFlags_AlwaysAutoResize)',
-        'ImGui::BeginPopupModal(i18n::spanish ? "Remodelar mapa###RemakeMapPopup" : "Remake map###RemakeMapPopup", nullptr, ImGuiWindowFlags_AlwaysAutoResize)')
-# OpenPopup uses the hash of the old plain label; ### preserves the same ID.
+        'ImGui::BeginPopupModal(' + popup_label + ', nullptr, ImGuiWindowFlags_AlwaysAutoResize)')
+if s.count(popup_label) != 2 or 'ImGui::OpenPopup("RemakeMapPopup")' in s:
+    raise RuntimeError("Remake popup open/display IDs must match")
 replace('ImGui::TextDisabled("Lower values preserve more walls and terrain from the source map.");',
         'ImGui::TextDisabled("%s", i18n::spanish ? "Una intensidad baja conserva mas paredes y terreno original." : "Lower values preserve more walls and terrain from the source map.");')
 p.write_bytes(s.replace("\n","\r\n" if crlf else "\n").encode("latin-1"))
