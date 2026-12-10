@@ -320,3 +320,22 @@ y de su componente principal, sin aumentar las regiones GAT de cuatro
 o mas celdas. Se conserva la validacion de superficie y desniveles.
 La comprobacion usa conteos y no identifica semanticamente cada puente;
 no garantiza que toda semilla produzca una remodelacion.
+
+
+## v3.681: terreno negro y conexiones locales
+
+Se distingue BLACK.BMP de suelo real, sin borrar pasos GAT existentes
+sobre fondo negro. La muestra derivada de ein_dun02 del repositorio cliente
+comprueba las 9.236 celdas negras, las 13.354 celdas GND significativas y
+las 24.971 celdas GAT transitables de una sola region. Las 599 celdas GAT
+del borde reservado no se introducen como rutas al ampliar el mapa.
+Los bloques con objetos se conservan aunque el suelo sea negro.
+
+Los candidatos elegibles se ordenan por conectividad antes de repararlos.
+Se eliminan los corredores que aplanaban franjas y se sustituye la
+reparacion global por una busqueda local sobre suelo no negro,
+a una distancia acotada de una union nueva, sin abrir paredes originales
+ni crear suelo sobre huecos. El diagnostico muestra la mejor conectividad
+reparada y el numero de regiones grandes. La prueba real verifica mascaras
+derivadas, no ejecuta la remodelacion completa con modelos ni renderizado.
+Se mantiene la instalacion fija HRO_BrowEdit y el paquete update.
