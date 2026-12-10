@@ -68,7 +68,7 @@ replace('std::to_string(bestRegionCount)+".");',
 			(i18n::spanish?", movimientos seguros: ":", safe moves: ")+std::to_string(progressive.accepted)+
 			(i18n::spanish?", diferencia progresiva: ":", progressive difference: ")+std::to_string(progressive.best)+"%.");""")
 # Report the actual achieved difference, not merely the requested intensity.
-replace("\\n\\treturn true;\\n}", """
+replace("\n\treturn true;\n}", """
 	hroLastRemakeSummary=std::string(i18n::spanish?"Ultima remodelacion: ":"Last remake: ")+newName+
 		(i18n::spanish?", diferencia real: ":", actual difference: ")+
 		std::to_string(hro_remake::novelty(best,terrainWeights,columns))+"%."+
