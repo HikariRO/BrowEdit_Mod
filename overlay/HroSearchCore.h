@@ -45,7 +45,7 @@ struct Budget {
     long long remaining;
     bool take(long long amount=1){if(amount<0||amount>remaining){remaining=0;return false;}remaining-=amount;return true;}
 };
-struct Fit {int ground=0,open=0,near=0;long long score=0;};
+struct Fit {int ground=0,open=0,nearbyMatches=0;long long score=0;};
 inline Fit fit(const std::vector<unsigned char>& a,const std::vector<unsigned char>& b,
                const std::vector<unsigned char>& ga,const std::vector<unsigned char>& gb) {
     Fit f;
@@ -55,7 +55,7 @@ inline Fit fit(const std::vector<unsigned char>& a,const std::vector<unsigned ch
         else if(a[k]!=b[k])f.score+=18000;
         if(a[k])for(int shift=-4;shift<=4;++shift){
             auto j=static_cast<long long>(k)+shift;
-            if(j>=0&&j<static_cast<long long>(b.size())&&b[std::size_t(j)]){++f.near;break;}
+            if(j>=0&&j<static_cast<long long>(b.size())&&b[std::size_t(j)]){++f.nearbyMatches;break;}
         }
     }
     return f;

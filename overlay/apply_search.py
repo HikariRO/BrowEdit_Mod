@@ -18,7 +18,7 @@ def section(start,end,new):
     b=s.index(end,a)
     s=s[:a]+new+s[b:]
 
-s='#include "HroSearchCore.h"\n#include <unordered_map>\n'+s
+s='#include "HroSearchCore.h"\n#include <unordered_map>\n#include <chrono>\n'+s
 
 # Use indexed local neighbours rather than a quadratic boundary cross product.
 a=s.index("bool connectWalkableRegions(Gnd* gnd, Gat* gat)")
@@ -125,7 +125,7 @@ replace("const int destination = y * columns + x;\n\t\t\t\t\t\tif (occupied[dest
 						if (occupied[destination])""")
 section("\t\t\t\t\t\t\tconst int other=candidate[neighbour];", "\n\t\t\t\t\t\t};",
         """							const auto f=getFit(source,side,candidate[neighbour],otherSide);
-							surfaceContacts+=f.ground;openMatches+=f.open;nearMatches+=f.near;
+							surfaceContacts+=f.ground;openMatches+=f.open;nearMatches+=f.nearbyMatches;
 							openingsScore+=f.score;""")
 replace("if (!valid || (placedRegions && (surfaceContacts<2 || (regionWalkable && openMatches==0)))) continue;",
         """if (!valid || (placedRegions && (surfaceContacts<1 || (regionWalkable && openMatches==0 && nearMatches==0)))) continue;""")
