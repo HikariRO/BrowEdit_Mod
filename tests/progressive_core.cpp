@@ -29,6 +29,16 @@ int main(){
     auto splitGround=scanSurface({0,2,1},3,1,4,ground);
     assert(splitGround.total==groundOriginal.total&&splitGround.major==2);
     assert(!hro_structure::preservesSurface(groundOriginal,splitGround));
+    assert(!hro_structure::noNewDetached(groundOriginal,splitGround));
+    // A one-cell island is below the old "major region" threshold.
+    std::vector<unsigned char> scrap(20*20,0);
+    for(int y=0;y<10;++y)for(int x=0;x<10;++x)scrap[y*20+x]=1;
+    auto intact=hro_structure::surface(20,20,scrap);
+    scrap[0]=0;scrap[19*20+19]=1;
+    auto detached=hro_structure::surface(20,20,scrap);
+    assert(hro_structure::preservesSurface(intact,detached));
+    assert(!hro_structure::noNewDetached(intact,detached));
+    assert(hro_structure::noNewDetached(detached,detached));
     assert(scanSurface({0,0,2},3,1,4,ground).total==0);
     // Flat connected terrain: each accepted step must pass the same validator.
     std::vector<int> w(9,1);

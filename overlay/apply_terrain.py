@@ -21,12 +21,15 @@ def section(start,end,new):
 # Declare after GND definition: include directly to avoid depending on PCH.
 s='#include "HroTerrainCore.h"\n#include <browedit/components/Gnd.h>\n'+s
 replace("void repairBlockSeams(Gnd* gnd, Gat* gat,",
-        """bool hroVisibleFloor(Gnd* gnd, int x, int y) {
-		const int i=gnd->cubes[x][y]->tileUp;
+        """bool hroVisibleTile(Gnd* gnd, int i) {
 		if(i<0 || std::size_t(i)>=gnd->tiles.size() || !gnd->tiles[i])return false;
 		const int t=gnd->tiles[i]->textureIndex;
 		return t>=0 && std::size_t(t)<gnd->textures.size() && gnd->textures[t] &&
 			!hro_terrain::blackTexture(gnd->textures[t]->file);
+	}
+
+	bool hroVisibleFloor(Gnd* gnd,int x,int y) {
+		return hroVisibleTile(gnd,gnd->cubes[x][y]->tileUp);
 	}
 
 	void repairBlockSeams(Gnd* gnd, Gat* gat,""")
@@ -36,6 +39,26 @@ replace("const bool connect = left->tileUp != -1 && right->tileUp != -1 && gatCo
 replace("const bool connect = topCube->tileUp != -1 && bottomCube->tileUp != -1 && gatConnects;",
         """const bool connect = hroVisibleFloor(gnd,x,seamY-1) && hroVisibleFloor(gnd,x,seamY) && gatConnects &&
 					hro_structure::compatibleCut(topCube->h3,topCube->h4,bottomCube->h1,bottomCube->h2,false);""")
+# Replace arbitrary wall creation on new cuts.
+wallStart=s.index("void repairBlockSeams(Gnd* gnd, Gat* gat,")
+wallEnd=s.index("struct WalkableRegion",wallStart)
+wallPrefix,wallSuffix=s[:wallStart],s[wallEnd:]
+s=s[wallStart:wallEnd] Existing original seams
+# still bypass repair, and collision closing remains unchanged.
+replace("left->tileSide = (left->tileUp != -1 || right->tileUp != -1) ? sampleSide : -1;",
+        """left->tileSide = hro_terrain::seamWall(hroVisibleFloor(gnd,seamX-1,y),hroVisibleFloor(gnd,seamX,y),
+						left->h2,left->h4,right->h1,right->h3) ?
+						(hroVisibleTile(gnd,left->tileSide)?left->tileSide:sampleSide) : -1;""")
+replace("topCube->tileFront = (topCube->tileUp != -1 || bottomCube->tileUp != -1) ? sampleFront : -1;",
+        """topCube->tileFront = hro_terrain::seamWall(hroVisibleFloor(gnd,x,seamY-1),hroVisibleFloor(gnd,x,seamY),
+						topCube->h3,topCube->h4,bottomCube->h1,bottomCube->h2) ?
+						(hroVisibleTile(gnd,topCube->tileFront)?topCube->tileFront:sampleFront) : -1;""")
+# Ignore black texture when selecting a replacement wall material.
+replace("sampleSide == -1 && cube->tileSide != -1",
+        "sampleSide == -1 && hroVisibleTile(gnd,cube->tileSide)")
+replace("sampleFront == -1 && cube->tileFront != -1",
+        "sampleFront == -1 && hroVisibleTile(gnd,cube->tileFront)")
+s=wallPrefix+s+wallSuffix
 # Remove the old blanket seam strip flattener. A bounded route search below
 # opens only individually verified cells over existing visible terrain.
 section("\t\tconst int maximumBridgeOffset = 8;", "\n\t}\n\n\tstruct WalkableRegion", "\t\t// Offset passages are handled by the topology-aware route search below.")

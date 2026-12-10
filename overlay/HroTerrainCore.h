@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cmath>
 #include <string>
 #include <vector>
 namespace hro_terrain {
@@ -13,6 +14,13 @@ inline bool blackTexture(std::string name) {
 // A dark tile is not usable floor merely because it has a GND tile reference.
 // Existing GAT lanes on dark tiles are preserved and counted separately.
 inline bool meaningful(bool visible,bool walkable) {return visible||walkable;}
+// A new seam needs a visual wall only when there is actual terrain on at
+// least one side and a non-degenerate vertical face. Black/void tiles alone
+// must never produce a new textured wall.
+inline bool seamWall(bool a,bool b,float h1,float h2,float n1,float n2) {
+    return (a||b)&&std::isfinite(h1)&&std::isfinite(h2)&&std::isfinite(n1)&&std::isfinite(n2)&&
+        (std::abs(h1-n1)>0.1f||std::abs(h2-n2)>0.1f);
+}
 inline int rankConnectivity(std::size_t largest,std::size_t original) {
     return original?int((std::min)(100ULL,largest*100ULL/original)):0;
 }

@@ -11,6 +11,11 @@ int main() {
     assert(blackTexture("BLACK.BMP")&&blackTexture("data\\texture\\black.bmp"));
     assert(!blackTexture("blackrock.bmp")&&!blackTexture("i_dun05.bmp"));
     assert(!meaningful(false,false)&&meaningful(false,true));
+    assert(!seamWall(false,false,0,0,30,30));
+    assert(!seamWall(true,true,0,0,0,0));
+    assert(!seamWall(false,true,1,1,1.05f,1.05f));
+    assert(seamWall(true,false,0,0,30,30));
+    assert(seamWall(false,true,0,0,0,2));
     std::vector<unsigned char> walk(90000);
     int dark=0,darkWalk=0,visual=0,meaning=0,excluded=0;
     for(int y=0;y<300;++y)for(int x=0;x<300;++x) {

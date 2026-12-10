@@ -6,7 +6,7 @@
 
 namespace hro_structure {
 struct Surface {
-    std::size_t total=0, largest=0, major=0;
+    std::size_t total=0, largest=0, major=0, regions=0;
 };
 inline Surface surface(int w,int h,const std::vector<unsigned char>& floor) {
     Surface result;
@@ -26,7 +26,7 @@ inline Surface surface(int w,int h,const std::vector<unsigned char>& floor) {
             if(y>0)add(k-w);
             if(y+1<h)add(k+w);
         }
-        result.total+=q.size();
+        result.total+=q.size();++result.regions;
         result.largest=(std::max)(result.largest,q.size());
         if(q.size()>=16)++result.major;
     }
@@ -37,6 +37,13 @@ inline bool preservesSurface(const Surface& before,const Surface& after) {
     if(after.total*100ULL<before.total*97ULL || after.major>before.major) return false;
     // Allow a 2 percentage point drop in coverage of the principal surface.
     return after.largest*100.0/after.total+2.0>=before.largest*100.0/before.total;
+}
+// The standard surface gate ignores small components. For the visual
+// remake, preserve even small original islands, but reject additional
+// detached material (including single-cell scraps).
+inline bool noNewDetached(const Surface& before,const Surface& after) {
+    return before.total>0&&after.total>0&&after.regions<=before.regions&&
+        after.total-after.largest<=before.total-before.largest;
 }
 inline bool shortConnection(int dx,int dy,float dh) {
     const int d=std::abs(dx)+std::abs(dy);

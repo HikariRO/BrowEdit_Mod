@@ -1,4 +1,4 @@
-"""v3.684 progressive GAT and GND screening plus detailed quality diagnostics."""
+"""v3.685 progressive GAT/GND screening with detached-surface protection."""
 from pathlib import Path
 p=Path("source/browedit/BrowEdit.cpp")
 raw=p.read_bytes()
@@ -48,8 +48,9 @@ replace("const auto deadline=std::chrono::steady_clock::now()+std::chrono::secon
 		[&](const std::vector<int>& layout){
 			if(!hro_topology::acceptable(originalTopology,hro_progressive::scanLayout(
 				layout,columns,rows,blockSize*2,sourceWalk,canJoin)))return false;
-			if(!hro_structure::preservesSurface(originalSurface,hro_progressive::scanSurface(
-				layout,columns,rows,blockSize,sourceFloor))) {++surfaceRejected;return false;}
+			const auto candidateSurface=hro_progressive::scanSurface(layout,columns,rows,blockSize,sourceFloor);
+			if(!hro_structure::preservesSurface(originalSurface,candidateSurface) ||
+				!hro_structure::noNewDetached(originalSurface,candidateSurface)) {++surfaceRejected;return false;}
 			return true;
 		},[&](){return std::chrono::steady_clock::now()>=progressiveDeadline;});
 	bestNovelty=(std::max)(bestNovelty,progressive.best);
@@ -85,7 +86,9 @@ replace("""if (originalWalkable <= 0 || finalWalkable * 100 < originalWalkable *
 		++failedQuality;continue;
 	}""",
         """const bool walkOk=originalWalkable>0 && finalWalkable*100>=originalWalkable*90;
-	const bool surfaceOk=hro_structure::preservesSurface(originalSurface,surfaceOf(gnd));
+	const auto repairedSurface=surfaceOf(gnd);
+	const bool surfaceOk=hro_structure::preservesSurface(originalSurface,repairedSurface) &&
+		hro_structure::noNewDetached(originalSurface,repairedSurface);
 	if(!walkOk || !surfaceOk) {
 		if(!walkOk)++failedWalk;
 		if(!surfaceOk)++failedSurface;
@@ -117,6 +120,10 @@ replace('std::to_string(progressive.best)+"%.");',
 			(i18n::spanish?", desniveles ":", steep ")+std::to_string(failedSteep)+
 			(i18n::spanish?". Suelo rechazado en busqueda: ":". Surface rejected during search: ")+
 			std::to_string(surfaceRejected)+".");""")
+# Apply the same detached-floor gate to the final saved map.
+replace("if (!hro_structure::preservesSurface(originalSurface,surfaceOf(gnd)) ||",
+        """if (!hro_structure::preservesSurface(originalSurface,surfaceOf(gnd)) ||
+		!hro_structure::noNewDetached(originalSurface,surfaceOf(gnd)) ||""")
 # Report the actual achieved difference, not merely the requested intensity.
 replace("\n\treturn true;\n}", """
 	hroLastRemakeSummary=std::string(i18n::spanish?"Ultima remodelacion: ":"Last remake: ")+newName+
