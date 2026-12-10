@@ -302,3 +302,21 @@ y sustituir los archivos. No contiene config.json ni imgui.ini. El layout
 inicial se copia desde imgui.default.ini solo si no existe imgui.ini.
 Para migrar desde versiones anteriores, copiar config.json e imgui.ini a
 HRO_BrowEdit una sola vez. Cerrar el editor antes de actualizar.
+
+
+## v3.680: conservar la topologia GAT del original
+
+La reparacion ya no exige que todos los suelos visibles pertenezcan a una
+sola region. Se compara la conectividad GAT real con la del original,
+incluidos los tipos transitables de rAthena y celdas sobre puentes de
+modelos. Se protegen las uniones originales sobre huecos incluso si no
+hay cache de modelos. Se conservan las celdas GAT preexistentes sobre
+huecos, sin permitir que aumente su cantidad. Se evita cerrar una celda
+transitable solo porque la enfrentada este bloqueada. No se eliminan
+automaticamente pequenas regiones preexistentes.
+
+El resultado debe conservar al menos el 95 % de la navegacion original
+y de su componente principal, sin aumentar las regiones GAT de cuatro
+o mas celdas. Se conserva la validacion de superficie y desniveles.
+La comprobacion usa conteos y no identifica semanticamente cada puente;
+no garantiza que toda semilla produzca una remodelacion.
