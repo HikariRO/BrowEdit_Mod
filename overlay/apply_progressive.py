@@ -1,4 +1,4 @@
-"""v3.685 progressive GAT/GND screening with detached-surface protection."""
+"""v3.686 restore painted black backing without changing GAT or geometry."""
 from pathlib import Path
 p=Path("source/browedit/BrowEdit.cpp")
 raw=p.read_bytes()
@@ -120,6 +120,48 @@ replace('std::to_string(progressive.best)+"%.");',
 			(i18n::spanish?", desniveles ":", steep ")+std::to_string(failedSteep)+
 			(i18n::spanish?". Suelo rechazado en busqueda: ":". Surface rejected during search: ")+
 			std::to_string(surfaceRejected)+".");""")
+# Restore BLACK.BMP backing only for source maps that had a completely
+# tiled top surface and significant black texture coverage. Apply after
+# candidate repair, before final validation; do not modify any heights,
+# walls, GAT types or source data.
+replace("const auto finalReport = hro_validation::validate(remade);",
+        """int backingTile=-1;
+	std::size_t sourceTiled=0,sourceBlack=0;
+	for(int y=0;y<sourceGnd->height;++y)for(int x=0;x<sourceGnd->width;++x) {
+		const int i=sourceGnd->cubes[x][y]->tileUp;
+		if(!hro_validation::validTile(sourceGnd,i))continue;
+		const auto t=sourceGnd->tiles[i]->textureIndex;
+		if(t<0||std::size_t(t)>=sourceGnd->textures.size()||!sourceGnd->textures[t])continue;
+		++sourceTiled;
+		if(hro_terrain::blackTexture(sourceGnd->textures[t]->file))++sourceBlack;
+	}
+	std::size_t restoredBacking=0;
+	if(hro_terrain::paintedBackground(std::size_t(sourceGnd->width)*sourceGnd->height,sourceTiled,sourceBlack)) {
+		// Choose a valid black top face already present in the cloned map,
+		// rather than assuming texture or lightmap indices are identical.
+		for(int y=0;y<gnd->height&&backingTile<0;++y)for(int x=0;x<gnd->width;++x) {
+			const int i=gnd->cubes[x][y]->tileUp;
+			if(!hro_validation::validTile(gnd,i))continue;
+			const auto t=gnd->tiles[i]->textureIndex;
+			if(t<0||std::size_t(t)>=gnd->textures.size()||!gnd->textures[t])continue;
+			if(hro_terrain::blackTexture(gnd->textures[t]->file)){backingTile=i;break;}
+		}
+		if(backingTile>=0) {
+			std::vector<hro_terrain::BackingCell> backing(std::size_t(gnd->width)*gnd->height);
+			for(int y=0;y<gnd->height;++y)for(int x=0;x<gnd->width;++x) {
+				auto c=gnd->cubes[x][y];auto& b=backing[std::size_t(y)*gnd->width+x];
+				b.top=c->tileUp!=-1;
+				b.wall=c->tileSide!=-1||c->tileFront!=-1;
+				for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx)
+					b.walk|=hro_validation::walkable(gat->cubes[x*2+dx][y*2+dy]->gatType);
+			}
+			for(int i:hro_terrain::backingCells(gnd->width,gnd->height,backing)) {
+				gnd->cubes[i%gnd->width][i/gnd->width]->tileUp=backingTile;
+				++restoredBacking;
+			}
+		}
+	}
+	const auto finalReport = hro_validation::validate(remade);""")
 # Apply the same detached-floor gate to the final saved map.
 replace("if (!hro_structure::preservesSurface(originalSurface,surfaceOf(gnd)) ||",
         """if (!hro_structure::preservesSurface(originalSurface,surfaceOf(gnd)) ||
@@ -129,6 +171,8 @@ replace("\n\treturn true;\n}", """
 	hroLastRemakeSummary=std::string(i18n::spanish?"Ultima remodelacion: ":"Last remake: ")+newName+
 		(i18n::spanish?", diferencia real: ":", actual difference: ")+
 		std::to_string(hro_remake::novelty(best,terrainWeights,columns))+"%."+
+		(i18n::spanish?" Fondo negro restaurado: ":" Black backing restored: ")+std::to_string(restoredBacking)+"."+
+
 		(hro_remake::novelty(best,terrainWeights,columns)<minimumNovelty?
 			(i18n::spanish?" Modo conservador.":" Conservative mode."):"");
 	return true;

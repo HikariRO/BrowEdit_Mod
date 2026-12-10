@@ -35,6 +35,22 @@ int main() {
     assert(dark==9236&&visual==13264&&meaning==13354);
     assert(darkWalk==200&&excluded==599&&actual.total==24971&&actual.largest==24971&&actual.regions==1);
     assert(rankConnectivity(20000,24971)==80&&rankConnectivity(24971,24971)==100);
+    assert(paintedBackground(22500,22500,dark));
+    assert(!paintedBackground(22500,22499,dark));
+    assert(!paintedBackground(22500,22500,0));
+    // A black-backed mine with an interior empty square and a bridge.
+    // The bridge and exterior padding must not receive new top faces.
+    std::vector<BackingCell> backing(8*7);
+    for(int y=1;y<=5;++y)for(int x=1;x<=6;++x)backing[y*8+x].top=true;
+    backing[3*8+3].top=false;
+    backing[3*8+4].top=false;backing[3*8+4].walk=true;
+    backing[1*8+2].top=false;backing[1*8+2].wall=true;
+    auto restored=backingCells(8,7,backing);
+    assert((restored==std::vector<int>{10,27}));
+    for(int i:restored)backing[i].top=true;
+    assert(backingCells(8,7,backing).empty());
+    assert(!backing[28].top&&backing[28].walk&&!backing[0].top);
+    assert(backingCells(8,7,std::vector<BackingCell>(56)).empty());
     // Two regions separated by a blocked cell on a safe seam.
     std::vector<int> owner(6*5,-1);owner[7]=0;owner[9]=1;
     auto path=connection(6,5,owner,{7},[](int i){return i==8;},[](int,int){return true;});

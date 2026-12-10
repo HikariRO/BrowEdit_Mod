@@ -21,6 +21,31 @@ inline bool seamWall(bool a,bool b,float h1,float h2,float n1,float n2) {
     return (a||b)&&std::isfinite(h1)&&std::isfinite(h2)&&std::isfinite(n1)&&std::isfinite(n2)&&
         (std::abs(h1-n1)>0.1f||std::abs(h2-n2)>0.1f);
 }
+// A completely tiled source using a substantial amount of BLACK.BMP
+// represents its void as a painted background. Do not extend this rule to
+// outdoor maps or maps with deliberate missing top faces.
+inline bool paintedBackground(std::size_t cells,std::size_t tiled,std::size_t black) {
+    return cells>0&&tiled==cells&&black>0&&black*10ULL>=cells;
+}
+struct BackingCell {bool top=false;bool walk=false;bool wall=false;};
+// Restore the rectangular backing only inside the existing terrain/structure
+// footprint. Never paint over real floor, bridge openings or walkable cells.
+inline std::vector<int> backingCells(int w,int h,const std::vector<BackingCell>& cells) {
+    std::vector<int> result;
+    if(w<=0||h<=0||cells.size()!=std::size_t(w)*h)return result;
+    int x0=w,y0=h,x1=-1,y1=-1;
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+        const auto& c=cells[std::size_t(y)*w+x];
+        if(!c.top&&!c.walk&&!c.wall)continue;
+        x0=(std::min)(x0,x);y0=(std::min)(y0,y);
+        x1=(std::max)(x1,x);y1=(std::max)(y1,y);
+    }
+    for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x){
+        const int i=y*w+x;
+        if(!cells[i].top&&!cells[i].walk)result.push_back(i);
+    }
+    return result;
+}
 inline int rankConnectivity(std::size_t largest,std::size_t original) {
     return original?int((std::min)(100ULL,largest*100ULL/original)):0;
 }
