@@ -9,7 +9,15 @@ permissions:
   contents: write
 
 jobs:
+  validation-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test map validation core
+        run: g++ -std=c++17 -Wall -Wextra -pedantic tests/map_validation.cpp -o /tmp/map_validation && /tmp/map_validation
+
   build:
+    needs: validation-test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -33,12 +41,26 @@ jobs:
           git config user.email "noreply@hikariro.com"
           git am ../generator.patch
 
+      - name: Install map validator overlay
+        shell: pwsh
+        run: |
+          Copy-Item overlay/HroMapValidation*.h source/browedit/
+          $path = "source/browedit/windows/MenuBar.cpp"
+          $source = [IO.File]::ReadAllText($path)
+          $anchor = 'ImGui::EndMainMenuBar();'
+          if ([regex]::Matches($source, [regex]::Escape($anchor)).Count -ne 1) {
+            throw "Expected exactly one main menu integration anchor"
+          }
+          $source = '#include <browedit/HroMapValidation.h>' + [Environment]::NewLine + $source
+          $source = $source.Replace($anchor, 'hro_validation::menu(activeMapView ? activeMapView->map : nullptr); ImGui::EndMainMenuBar(); hro_validation::draw();')
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
       - uses: microsoft/setup-msbuild@v2
 
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 672'
+        run: Set-Content -Path Version.h -Value '#define VERSION 673'
 
       - name: Build
         working-directory: source
@@ -48,22 +70,22 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist
-          Copy-Item source/BrowEdit3.exe dist/HikariRO_BrowEdit_Mod_v3.672.exe
+          Copy-Item source/BrowEdit3.exe dist/HikariRO_BrowEdit_Mod_v3.673.exe
           Copy-Item source/imgui.ini dist/
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll dist/
           Copy-Item source/data dist/data -Recurse
           Copy-Item source/docs dist/docs -Recurse
-          "HikariRO BrowEdit Mod v3.672`nCommit: $env:GITHUB_SHA" | Set-Content dist/BUILD_INFO.txt
+          "HikariRO BrowEdit Mod v3.673`nCommit: $env:GITHUB_SHA" | Set-Content dist/BUILD_INFO.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HikariRO-BrowEdit-Mod-v3.672
+          name: HikariRO-BrowEdit-Mod-v3.673
           path: dist
 
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.672.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.673.zip"
           Compress-Archive -Path dist\* -DestinationPath $archive -Force
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
           "$hash  $archive" | Set-Content "$archive.sha256" -Encoding ascii
@@ -73,10 +95,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.672"
-          $archive = "HikariRO-BrowEdit-Mod-v3.672.zip"
+          $tag = "v3.673"
+          $archive = "HikariRO-BrowEdit-Mod-v3.673.zip"
           $notes = @"
-          HikariRO BrowEdit Mod v3.672
+          HikariRO BrowEdit Mod v3.673
 
           Descarga oficial compilada automáticamente desde el código público.
           Se incluye el archivo SHA-256 para verificar la integridad del ZIP.
@@ -84,5 +106,5 @@ jobs:
           if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
             gh release upload $tag $archive "$archive.sha256" --clobber --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag $archive "$archive.sha256" --title "HikariRO BrowEdit Mod v3.672" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
+            gh release create $tag $archive "$archive.sha256" --title "HikariRO BrowEdit Mod v3.673" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
           }

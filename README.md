@@ -180,3 +180,26 @@ original y se limita el ensamblaje a ocho conjuntos. La salida dispone de tres
 bloques de margen por lado y se descarta si no conserva al menos el 92 % de la
 componente transitable original antes de reparar conexiones. Esto evita aceptar
 reconstrucciones fragmentadas con paredes, raíles o caminos abiertos al vacío.
+
+
+## Validador de mapas (v3.673)
+
+Con un mapa abierto, pulsa **Validar mapa...** en la barra superior. El análisis
+es de solo lectura y funciona con mapas manuales, procedurales y remodelados.
+Comprueba las rejillas GND/GAT, referencias de baldosas, texturas y lightmaps,
+alturas no finitas, tipos GAT, regiones transitables, huecos, paredes con
+colisión sospechosa y recursos de modelos/texturas en las fuentes cargadas.
+Muestra estadísticas, categorías de error y aviso, coordenadas de ejemplo
+(en la rejilla GAT del editor), y permite copiar el informe.
+
+La conectividad usa los tipos transitables de rAthena (0, 2, 3, 4 y 6) y excluye
+la última fila/columna reservada por el servidor. Se calcula sobre suelo GND
+visible, por lo que un puente hecho con modelos puede aparecer como aviso.
+Las alturas, paredes y orígenes de modelos se evalúan heurísticamente: no se
+reparan automáticamente ni se consideran errores definitivos. El análisis es
+una instantánea de los componentes cargados, no una auditoría binaria de
+archivos ni una prueba de navegación dentro del juego.
+
+El núcleo de navegación tiene pruebas C++ independientes ejecutadas antes de
+la compilación de Windows. La capa de validación se añade después del parche
+histórico para mantener intactos los generadores existentes.
