@@ -43,8 +43,8 @@ replace("const bool connect = topCube->tileUp != -1 && bottomCube->tileUp != -1 
 wallStart=s.index("void repairBlockSeams(Gnd* gnd, Gat* gat,")
 wallEnd=s.index("struct WalkableRegion",wallStart)
 wallPrefix,wallSuffix=s[:wallStart],s[wallEnd:]
-s=s[wallStart:wallEnd] Existing original seams
-# still bypass repair, and collision closing remains unchanged.
+s=s[wallStart:wallEnd]
+# Existing original seams still bypass repair, and collision closing remains unchanged.
 replace("left->tileSide = (left->tileUp != -1 || right->tileUp != -1) ? sampleSide : -1;",
         """left->tileSide = hro_terrain::seamWall(hroVisibleFloor(gnd,seamX-1,y),hroVisibleFloor(gnd,seamX,y),
 						left->h2,left->h4,right->h1,right->h3) ?
