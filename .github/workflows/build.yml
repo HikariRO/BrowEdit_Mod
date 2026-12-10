@@ -21,6 +21,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/structure_core.cpp -o /tmp/structure_core && /tmp/structure_core
       - name: Test bounded remake search
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/search_core.cpp -o /tmp/search_core && /tmp/search_core
+      - name: Test actual model seam intersections
+        run: g++ -std=c++17 -Wall -Wextra -pedantic tests/model_seams.cpp -o /tmp/model_seams && /tmp/model_seams
 
   build:
     needs: validation-test
@@ -77,13 +79,16 @@ jobs:
           Copy-Item overlay/HroSearchCore.h source/browedit/
           python overlay/apply_search.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item overlay/HroModelSeams.h source/browedit/
+          python overlay/apply_model_seams.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: microsoft/setup-msbuild@v2
 
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 677'
+        run: Set-Content -Path Version.h -Value '#define VERSION 678'
 
       - name: Build
         working-directory: source
@@ -93,22 +98,22 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist
-          Copy-Item source/BrowEdit3.exe dist/HikariRO_BrowEdit_Mod_v3.677.exe
+          Copy-Item source/BrowEdit3.exe dist/HikariRO_BrowEdit_Mod_v3.678.exe
           Copy-Item source/imgui.ini dist/
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll dist/
           Copy-Item source/data dist/data -Recurse
           Copy-Item source/docs dist/docs -Recurse
-          "HikariRO BrowEdit Mod v3.677`nCommit: $env:GITHUB_SHA" | Set-Content dist/BUILD_INFO.txt
+          "HikariRO BrowEdit Mod v3.678`nCommit: $env:GITHUB_SHA" | Set-Content dist/BUILD_INFO.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HikariRO-BrowEdit-Mod-v3.677
+          name: HikariRO-BrowEdit-Mod-v3.678
           path: dist
 
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.677.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.678.zip"
           Compress-Archive -Path dist\* -DestinationPath $archive -Force
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
           "$hash  $archive" | Set-Content "$archive.sha256" -Encoding ascii
@@ -118,10 +123,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.677"
-          $archive = "HikariRO-BrowEdit-Mod-v3.677.zip"
+          $tag = "v3.678"
+          $archive = "HikariRO-BrowEdit-Mod-v3.678.zip"
           $notes = @"
-          HikariRO BrowEdit Mod v3.677
+          HikariRO BrowEdit Mod v3.678
 
           Descarga oficial compilada automáticamente desde el código público.
           Se incluye el archivo SHA-256 para verificar la integridad del ZIP.
@@ -129,5 +134,5 @@ jobs:
           if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
             gh release upload $tag $archive "$archive.sha256" --clobber --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag $archive "$archive.sha256" --title "HikariRO BrowEdit Mod v3.677" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
+            gh release create $tag $archive "$archive.sha256" --title "HikariRO BrowEdit Mod v3.678" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
           }

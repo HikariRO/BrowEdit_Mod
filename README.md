@@ -269,3 +269,17 @@ reparacion local busca vecinos mediante un indice espacial y se limita a
 el proceso sigue siendo sincrono y no se garantiza una duracion total fija.
 Si no encuentra una solucion, conserva el mapa anterior. Las pruebas cubren
 el particionado, el limite de trabajo y la compatibilidad de aperturas.
+
+
+## Cruces reales de modelos y modo adaptable (v3.678)
+
+En vez de proteger todo el rectangulo envolvente de un modelo, se intersectan
+sus triangulos proyectados con los bordes de la rejilla. El modo estricto
+continua siendo el predeterminado. La opcion "Adaptar vias y decoracion"
+permite tratar como flexibles las uniones de modelos largos sobre terreno
+sin huecos ni desniveles fuertes; las uniones de posibles puentes siguen
+siendo obligatorias. Se penaliza separar los modelos flexibles al ordenar los
+candidatos. Se mantienen los requisitos de diversidad y validacion final.
+El modo adaptable no reconstruye automaticamente redes ferroviarias: es
+necesario revisar visualmente sus uniones y puede seguir sin encontrar una
+solucion. No se modifican los archivos del mapa original.
