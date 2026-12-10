@@ -283,3 +283,22 @@ candidatos. Se mantienen los requisitos de diversidad y validacion final.
 El modo adaptable no reconstruye automaticamente redes ferroviarias: es
 necesario revisar visualmente sus uniones y puede seguir sin encontrar una
 solucion. No se modifican los archivos del mapa original.
+
+
+## v3.679: reintentos de reparacion y carpeta fija
+
+El generador prueba hasta seis candidatos elegibles con restauracion de las
+alturas y referencias GND/GAT entre intentos. Se comprueba superficie y
+navegacion antes de trasladar objetos, y se conserva la validacion final.
+Las conexiones locales pueden unir dos regiones secundarias, no solo unir
+cada region directamente a la principal. No se amplian los limites de
+distancia ni desnivel de los corredores. Los intentos se acotan entre
+candidatos; no constituyen una garantia de tiempo total ni de exito.
+
+El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe, con carpeta y
+ejecutable estables. El ZIP terminado en -update.zip contiene solamente
+el ejecutable y BUILD_INFO.txt. Extraerlo en la carpeta padre de HRO_BrowEdit
+y sustituir los archivos. No contiene config.json ni imgui.ini. El layout
+inicial se copia desde imgui.default.ini solo si no existe imgui.ini.
+Para migrar desde versiones anteriores, copiar config.json e imgui.ini a
+HRO_BrowEdit una sola vez. Cerrar el editor antes de actualizar.
