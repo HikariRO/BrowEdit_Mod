@@ -1,4 +1,4 @@
-"""v3.683 progressive topology-first search with explicit conservative mode."""
+"""v3.684 progressive GAT and GND screening plus detailed quality diagnostics."""
 from pathlib import Path
 p=Path("source/browedit/BrowEdit.cpp")
 raw=p.read_bytes()
@@ -28,6 +28,10 @@ replace("const auto deadline=std::chrono::steady_clock::now()+std::chrono::secon
 	std::vector<unsigned char> sourceWalk(std::size_t(pw)*ph,0);
 	for(int y=0;y<ph;++y)for(int x=0;x<pw;++x)
 		sourceWalk[std::size_t(y)*pw+x]=hro_validation::walkable(gat->cubes[x][y]->gatType);
+	std::vector<unsigned char> sourceFloor(std::size_t(gnd->width)*gnd->height,0);
+	for(int y=0;y<gnd->height;++y)for(int x=0;x<gnd->width;++x)
+		sourceFloor[std::size_t(y)*gnd->width+x]=hroVisibleFloor(gnd,x,y);
+	int surfaceRejected=0;
 	auto canJoin=[&](int first,int second,bool horizontal,int k) {
 		const int fx=(first%columns)*blockSize+(horizontal?blockSize-1:k/2);
 		const int fy=(first/columns)*blockSize+(horizontal?k/2:blockSize-1);
@@ -42,8 +46,11 @@ replace("const auto deadline=std::chrono::steady_clock::now()+std::chrono::secon
 	const auto progressive=hro_progressive::search(terrainWeights,rigidGroups,columns,rows,
 		minimumNovelty,hroConservativeRemake?5:minimumNovelty,random,
 		[&](const std::vector<int>& layout){
-			return hro_topology::acceptable(originalTopology,hro_progressive::scanLayout(
-				layout,columns,rows,blockSize*2,sourceWalk,canJoin));
+			if(!hro_topology::acceptable(originalTopology,hro_progressive::scanLayout(
+				layout,columns,rows,blockSize*2,sourceWalk,canJoin)))return false;
+			if(!hro_structure::preservesSurface(originalSurface,hro_progressive::scanSurface(
+				layout,columns,rows,blockSize,sourceFloor))) {++surfaceRejected;return false;}
+			return true;
 		},[&](){return std::chrono::steady_clock::now()>=progressiveDeadline;});
 	bestNovelty=(std::max)(bestNovelty,progressive.best);
 	for(const auto& layout:progressive.candidates)
@@ -67,6 +74,49 @@ replace('std::to_string(bestRegionCount)+".");',
         """std::to_string(bestRegionCount)+
 			(i18n::spanish?", movimientos seguros: ":", safe moves: ")+std::to_string(progressive.accepted)+
 			(i18n::spanish?", diferencia progresiva: ":", progressive difference: ")+std::to_string(progressive.best)+"%.");""")
+# Distinguish the existing quality gates. No thresholds are changed.
+replace("int tried=0, failedConnections=0, failedQuality=0, bestRepaired=0;",
+        """int tried=0, failedConnections=0, failedQuality=0, bestRepaired=0;
+	int failedWalk=0,failedSurface=0,failedTopology=0,failedVisible=0,failedVoid=0,failedSteep=0;""")
+replace("if(tried>=6 || (tried && std::chrono::steady_clock::now()>=repairDeadline)) break;",
+        "if(tried>=12 || (tried && std::chrono::steady_clock::now()>=repairDeadline)) break;")
+replace("""if (originalWalkable <= 0 || finalWalkable * 100 < originalWalkable * 90 ||
+		!hro_structure::preservesSurface(originalSurface,surfaceOf(gnd))) {
+		++failedQuality;continue;
+	}""",
+        """const bool walkOk=originalWalkable>0 && finalWalkable*100>=originalWalkable*90;
+	const bool surfaceOk=hro_structure::preservesSurface(originalSurface,surfaceOf(gnd));
+	if(!walkOk || !surfaceOk) {
+		if(!walkOk)++failedWalk;
+		if(!surfaceOk)++failedSurface;
+		++failedQuality;continue;
+	}""")
+replace("""if(!hro_topology::acceptable(originalTopology,gatTopology(gat)) ||
+		an.visibleWalk*100ULL<bn.visibleWalk*95ULL || an.noGround.total>bn.noGround.total ||
+		an.steep.total>bn.steep.total+(std::max)(std::size_t(8),bn.visibleWalk/100)) {
+		++failedQuality;continue;
+	}""",
+        """const bool topologyOk=hro_topology::acceptable(originalTopology,gatTopology(gat));
+	const bool visibleOk=an.visibleWalk*100ULL>=bn.visibleWalk*95ULL;
+	const bool voidOk=an.noGround.total<=bn.noGround.total;
+	const bool steepOk=an.steep.total<=bn.steep.total+(std::max)(std::size_t(8),bn.visibleWalk/100);
+	if(!topologyOk || !visibleOk || !voidOk || !steepOk) {
+		if(!topologyOk)++failedTopology;
+		if(!visibleOk)++failedVisible;
+		if(!voidOk)++failedVoid;
+		if(!steepOk)++failedSteep;
+		++failedQuality;continue;
+	}""")
+replace('std::to_string(progressive.best)+"%.");',
+        """std::to_string(progressive.best)+"%. "+
+			(i18n::spanish?"Calidad (rechazos): suelo ":"Quality (rejections): surface ")+std::to_string(failedSurface)+
+			(i18n::spanish?", pasos ":", walkable ")+std::to_string(failedWalk)+
+			(i18n::spanish?", topologia ":", topology ")+std::to_string(failedTopology)+
+			(i18n::spanish?", suelo transitable ":", visible walk ")+std::to_string(failedVisible)+
+			(i18n::spanish?", vacio ":", void ")+std::to_string(failedVoid)+
+			(i18n::spanish?", desniveles ":", steep ")+std::to_string(failedSteep)+
+			(i18n::spanish?". Suelo rechazado en busqueda: ":". Surface rejected during search: ")+
+			std::to_string(surfaceRejected)+".");""")
 # Report the actual achieved difference, not merely the requested intensity.
 replace("\n\treturn true;\n}", """
 	hroLastRemakeSummary=std::string(i18n::spanish?"Ultima remodelacion: ":"Last remake: ")+newName+

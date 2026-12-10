@@ -20,6 +20,16 @@ int main(){
     auto before=scanLayout({0,1},2,1,4,walk,no);
     auto after=scanLayout({1,0},2,1,4,walk,no);
     assert(before.major==1&&after.major==2);
+    // GAT and GND are separate gates: a permutation can preserve the
+    // collision mask while splitting the continuous visible terrain.
+    std::vector<unsigned char> ground(12*4,0);
+    for(int y=0;y<4;++y)for(int x=0;x<8;++x)ground[y*12+x]=1;
+    auto groundOriginal=hro_structure::surface(12,4,ground);
+    assert(hro_structure::preservesSurface(groundOriginal,scanSurface({0,1,2},3,1,4,ground)));
+    auto splitGround=scanSurface({0,2,1},3,1,4,ground);
+    assert(splitGround.total==groundOriginal.total&&splitGround.major==2);
+    assert(!hro_structure::preservesSurface(groundOriginal,splitGround));
+    assert(scanSurface({0,0,2},3,1,4,ground).total==0);
     // Flat connected terrain: each accepted step must pass the same validator.
     std::vector<int> w(9,1);
     auto g=fixedGroups(w,{});
@@ -63,6 +73,14 @@ int main(){
     for(int y=0;y<150;++y)for(int x=0;x<150;++x)if(!bit(blackMask,y*150+x))
         ++weights[y/16*cols+x/16];
     Layout identity(cols*cols);std::iota(identity.begin(),identity.end(),0);
+    std::vector<unsigned char> realFloor(160*160,0),unpaddedFloor(150*150,0);
+    for(int y=0;y<150;++y)for(int x=0;x<150;++x){
+        auto v=!bit(blackMask,y*150+x);
+        realFloor[y*160+x]=v;unpaddedFloor[y*150+x]=v;
+    }
+    auto realSurface=hro_structure::surface(150,150,unpaddedFloor);
+    auto paddedSurface=scanSurface(identity,cols,cols,16,realFloor);
+    assert(realSurface.total==13264&&hro_structure::preservesSurface(realSurface,paddedSurface));
     auto original=hro_topology::scan(size,size,mine);
     assert(original.total==24971&&original.major==1);
     auto unchanged=scanLayout(identity,cols,cols,block,mine,no);

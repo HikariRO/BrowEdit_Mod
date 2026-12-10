@@ -1,5 +1,6 @@
 #pragma once
 #include "HroTopologyCore.h"
+#include "HroStructureCore.h"
 #include "HroRemakeCore.h"
 #include "HroSearchCore.h"
 #include <numeric>
@@ -58,6 +59,24 @@ inline Layout move(const Layout& layout,const std::vector<int>& weights,
     }
     for(std::size_t k=0;k<from.size();++k)next[to[k]]=layout[from[k]];
     return next;
+}
+// Permute a GND mask using the same rigid block mapping as the final map.
+// Unlike GAT, all GND rows and columns are meaningful, including the border.
+inline hro_structure::Surface scanSurface(const Layout& layout,int cols,int rows,int bs,
+    const std::vector<unsigned char>& source) {
+    if(cols<=0||rows<=0||bs<=0||layout.size()!=std::size_t(cols)*rows)return {};
+    const int w=cols*bs,h=rows*bs;
+    if(source.size()!=std::size_t(w)*h)return {};
+    std::vector<unsigned char> mask(source.size(),0),seen(layout.size(),0);
+    for(int d=0;d<int(layout.size());++d){
+        int s=layout[d];if(s<0||s>=int(layout.size())||seen[s])return {};seen[s]=1;
+        for(int y=0;y<bs;++y){
+            auto a=source.begin()+std::size_t(s/cols*bs+y)*w+s%cols*bs;
+            auto b=mask.begin()+std::size_t(d/cols*bs+y)*w+d%cols*bs;
+            std::copy_n(a,bs,b);
+        }
+    }
+    return hro_structure::surface(w,h,mask);
 }
 // Model the collision mask after incompatible NEW seams are closed.
 // Original adjacent blocks retain their original GAT, including bridges.
@@ -122,6 +141,7 @@ Result search(const std::vector<int>& weights,const std::vector<Layout>& groups,
     std::iota(identity.begin(),identity.end(),0);
     for(int g=0;g<int(groups.size());++g)for(int s:groups[g])groupOf[s]=g;
     std::set<Layout> seen,emitted;
+    std::map<int,Layout> milestones;
     Layout elite=identity;
     long long eliteMass=0;
     const int restarts=8,perRun=(std::max)(1,budget/restarts);
@@ -160,16 +180,28 @@ Result search(const std::vector<int>& weights,const std::vector<Layout>& groups,
             out.best=(std::max)(out.best,novelty);
             if(mass>localMass){localBest=current;localMass=mass;}
             if(mass>eliteMass){elite=current;eliteMass=mass;}
+            // Keep intermediate safe candidates, including the conservative
+            // ones, rather than only the highest-novelty endpoint.
+            if(novelty>=floor && !milestones.count(novelty))
+                milestones.emplace(novelty,current);
             if(novelty>=target){remember(current);break;}
         }
         remember(localBest);
     }
     remember(elite);
+    for(const auto& item:milestones)remember(item.second);
     std::stable_sort(out.candidates.begin(),out.candidates.end(),[&](const Layout& a,const Layout& b){
         return changedMass(a,weights,cols)>changedMass(b,weights,cols);
     });
-    // Preserve some room for the original macro-region search.
-    if(out.candidates.size()>4)out.candidates.resize(4);
+    // Sample the full novelty range, preserving both ambitious and
+    // conservative alternatives for the real terrain validation.
+    if(out.candidates.size()>8){
+        std::vector<Layout> selected;
+        const std::size_t last=out.candidates.size()-1;
+        for(std::size_t k=0;k<8;++k)
+            selected.push_back(std::move(out.candidates[k*last/7]));
+        out.candidates=std::move(selected);
+    }
     return out;
 }
 }
