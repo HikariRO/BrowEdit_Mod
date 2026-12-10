@@ -249,3 +249,23 @@ celdas sobre vacio respecto del original. Si no se alcanza la calidad exigida,
 se cancela y se restaura la salida anterior. No se promete generar un mapa
 para cualquier semilla o referencia. Pruebas independientes cubren los
 criterios de superficie, conectividad y uniones locales.
+
+
+## Busqueda acotada y regiones equilibradas (v3.676)
+
+Corrige la sobreagrupacion de v3.675. Las huellas de modelos alargados siguen
+siendo uniones obligatorias; las de modelos anchos son evidencia ponderada,
+no una union incondicional. Las uniones flexibles no pueden formar regiones
+mayores al 45 % del suelo visible. Se informa inmediatamente si las uniones
+obligatorias impiden alcanzar la diferencia requerida. La busqueda acepta
+aperturas desplazadas hasta cuatro celdas GAT como candidatas, sin eliminar
+la validacion final de v3.675.
+
+Las comparaciones de bordes se reutilizan; la exploracion tiene un maximo
+de 96 intentos, 24 candidatos y tres millones de operaciones de colocacion,
+con una comprobacion de plazo de cuatro segundos durante esa fase. La
+reparacion local busca vecinos mediante un indice espacial y se limita a
+24 conexiones. El plazo no incluye carga, guardado, validacion ni renderizado:
+el proceso sigue siendo sincrono y no se garantiza una duracion total fija.
+Si no encuentra una solucion, conserva el mapa anterior. Las pruebas cubren
+el particionado, el limite de trabajo y la compatibilidad de aperturas.
