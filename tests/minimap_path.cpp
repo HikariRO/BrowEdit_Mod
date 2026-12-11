@@ -8,6 +8,10 @@ int main(){
     assert(toUtf8(p)==name&&isBmp(p));
     assert(!isBmp(fromUtf8("map.bmp.png")));
     assert(fromUtf8("").empty());
+    assert(cleanInput("  \"C:\\Users\\test\\a b.png\" \r\n")=="C:\\Users\\test\\a b.png");
+    assert(cleanInput("  ").empty());
+    assert(cleanInput("map with spaces.bmp")=="map with spaces.bmp");
+    assert(cleanInput("\"\"").empty());
     char input[8]{};
     assert(copyInput(input,"map.bmp")&&std::string(input)=="map.bmp");
     assert(!copyInput(input,"long.bmp")&&input[0]=='\0');

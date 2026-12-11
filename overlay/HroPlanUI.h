@@ -1,6 +1,7 @@
 #pragma once
 #include "HroPlanCore.h"
 #include "HroMinimapPath.h"
+#include "HroMinimapDialog.h"
 #include <browedit/BrowEdit.h>
 #include <browedit/Map.h>
 #include <browedit/MapView.h>
@@ -40,19 +41,33 @@ inline void open(BrowEdit* editor){
     }
 }
 inline void load(State& s){
-    auto path=hro_minimap_path::fromUtf8(s.path);
+    // Never leave a previous valid raster available after a failed reload.
+    s.raster={};s.plan={};s.stats={};s.dirty=false;
+    const auto input=hro_minimap_path::cleanInput(s.path);
+    if(input.empty())throw std::runtime_error(tr("Select an image first.","Selecciona primero una imagen."));
+    auto path=hro_minimap_path::fromUtf8(input);
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     if(!in)throw std::runtime_error(tr("Cannot open image.","No se puede abrir la imagen."));
-    auto len=in.tellg();if(len<=0||len>32*1024*1024)throw std::runtime_error("Image file exceeds 32 MB or is empty.");
+    auto len=in.tellg();
+    if(len<=0)throw std::runtime_error(tr("Image file is empty or unreadable.","El archivo de imagen esta vacio o no se puede leer."));
+    if(len>32*1024*1024)throw std::runtime_error(tr("Image file exceeds 32 MB.","El archivo supera los 32 MB."));
     std::vector<unsigned char> bytes(static_cast<std::size_t>(len));
     in.seekg(0);in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
-    if(!in)throw std::runtime_error("Image read failed.");
+    if(!in)throw std::runtime_error(tr("Image read failed.","Error de lectura de la imagen."));
     int w=0,h=0,c=0;
-    if(!stbi_info_from_memory(bytes.data(),int(bytes.size()),&w,&h,&c)||w<1||h<1||w>4096||h>4096)
-        throw std::runtime_error(tr("Unsupported image or dimensions exceed 4096.","Imagen no admitida o superior a 4096."));
+    if(bytes.size()>=12&&std::equal(bytes.begin(),bytes.begin()+4,"RIFF")&&
+        std::equal(bytes.begin()+8,bytes.begin()+12,"WEBP"))
+        throw std::runtime_error(tr("WebP is not supported yet. Convert to PNG, BMP or JPG.",
+            "WebP aun no es compatible. Convierte la imagen a PNG, BMP o JPG."));
+    if(!stbi_info_from_memory(bytes.data(),int(bytes.size()),&w,&h,&c))
+        throw std::runtime_error(tr("Unsupported or damaged image. Use BMP, PNG or JPG.",
+            "Formato no admitido o imagen danada. Usa BMP, PNG o JPG."));
+    if(w<1||h<1||w>4096||h>4096)
+        throw std::runtime_error(std::string(tr("Invalid dimensions (maximum 4096 per side): ",
+            "Dimensiones no admitidas (maximo 4096 por lado): "))+std::to_string(w)+" x "+std::to_string(h));
     std::unique_ptr<unsigned char,decltype(&stbi_image_free)> pixels(
         stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&c,4),stbi_image_free);
-    if(!pixels)throw std::runtime_error("Image decode failed.");
+    if(!pixels)throw std::runtime_error(tr("Image could not be decoded.","No se pudo decodificar la imagen."));
     hro_plan::Raster raster{w,h,std::vector<hro_minimap::RGB>(std::size_t(w)*h)};
     for(std::size_t i=0;i<raster.pixels.size();++i){
         auto p=pixels.get()+i*4;
@@ -138,7 +153,23 @@ inline void draw(BrowEdit* editor){
     auto& s=state();const char* id=tr("New map from minimap###HroPlan","Nuevo desde minimapa###HroPlan");
     if(s.pending){ImGui::OpenPopup(id);s.pending=false;}
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
-    ImGui::InputText(tr("Image path","Ruta de imagen"),s.path,sizeof(s.path));ImGui::SameLine();
+    ImGui::SetNextItemWidth(340);
+    if(ImGui::InputText("##HroPlanImagePath",s.path,sizeof(s.path))){
+        s.raster={};s.plan={};s.stats={};s.dirty=false;s.message.clear();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button(tr("Browse...","Examinar...")))try{
+        const auto selected=hro_file_dialog::choose(false,
+            L"Images (BMP, PNG, JPG)\0*.bmp;*.png;*.jpg;*.jpeg\0BMP\0*.bmp\0PNG\0*.png\0JPEG\0*.jpg;*.jpeg\0All files\0*.*\0",
+            i18n::spanish?L"Seleccionar imagen del plano":L"Select plan image");
+        if(!selected.empty()){
+            const auto utf8=hro_minimap_path::toUtf8(selected);
+            if(utf8.size()>=sizeof(s.path))throw std::runtime_error(tr("Selected path is too long.","La ruta seleccionada es demasiado larga."));
+            hro_minimap_path::copyInput(s.path,utf8);
+            load(s);
+        }
+    }catch(const std::exception& e){s.message=e.what();}
+    ImGui::SameLine();
     if(ImGui::Button(tr("Load image","Cargar imagen")))try{load(s);}catch(const std::exception& e){s.message=e.what();}
     ImGui::TextUnformatted("BMP / PNG / JPG");
     ImGui::InputText(tr("Map name","Nombre del mapa"),s.name,sizeof(s.name));

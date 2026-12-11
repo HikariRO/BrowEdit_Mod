@@ -1,6 +1,7 @@
 #pragma once
 #include "HroMinimapCore.h"
 #include "HroMinimapPath.h"
+#include "HroMinimapDialog.h"
 #include "HroMapValidation.h"
 #include <filesystem>
 #include <fstream>
@@ -72,13 +73,25 @@ inline void draw(){
         ImGui::Text("%s: %d",tr("Markers","Marcadores"),int(s.markers.size()));
     }
     ImGui::SetNextItemWidth(480);
-    ImGui::InputText(tr("Output BMP path","Ruta BMP de salida"),s.path,sizeof(s.path));
+    if(ImGui::InputText("##HroMinimapOutputPath",s.path,sizeof(s.path)))s.overwrite=false;
+    ImGui::SameLine();
+    if(ImGui::Button(tr("Browse...","Examinar...")))try{
+        const auto chosen=hro_file_dialog::choose(true,L"BMP (*.bmp)\0*.bmp\0",
+            i18n::spanish?L"Guardar BMP":L"Save BMP",
+            hro_minimap_path::fromUtf8(hro_minimap_path::cleanInput(s.path)));
+        if(!chosen.empty()){
+            const auto utf8=hro_minimap_path::toUtf8(chosen);
+            if(utf8.size()>=sizeof(s.path))throw std::runtime_error(tr("Selected path is too long.","La ruta seleccionada es demasiado larga."));
+            hro_minimap_path::copyInput(s.path,utf8);
+            s.overwrite=false;s.message.clear();
+        }
+    }catch(const std::exception& e){s.message=e.what();}
     ImGui::TextWrapped("%s",tr("Relative paths are saved in the current working folder. Existing folders only.",
         "Las rutas relativas se guardan en la carpeta de trabajo actual. Usa una carpeta existente."));
     ImGui::Checkbox(tr("Allow replacing existing BMP","Permitir sustituir BMP existente"),&s.overwrite);
     if(ImGui::Button(tr("Export BMP","Exportar BMP"))){
         try {
-            auto path=hro_minimap_path::fromUtf8(s.path);
+            auto path=hro_minimap_path::fromUtf8(hro_minimap_path::cleanInput(s.path));
             if(path.empty())throw std::runtime_error(tr("Empty path.","Ruta vacia."));
             if(!hro_minimap_path::isBmp(path))throw std::runtime_error(tr("Use a .bmp extension.","Usa la extension .bmp."));
             if(std::filesystem::exists(path)&&!s.overwrite)
