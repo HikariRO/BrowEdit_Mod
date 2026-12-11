@@ -1,10 +1,9 @@
 #pragma once
 #include "HroMinimapCore.h"
+#include "HroMinimapPath.h"
 #include "HroMapValidation.h"
 #include <filesystem>
 #include <fstream>
-#include <cstdio>
-#include <cstring>
 #include <exception>
 namespace hro_minimap_ui {
 inline const char* tr(const char* en,const char* es){return i18n::spanish?es:en;}
@@ -25,7 +24,8 @@ inline void open(Map* map,bool plan){
     auto dot=s.base.find_last_of('.');if(dot!=std::string::npos)s.base.erase(dot);
     if(s.base.empty())s.base="map";
     const std::string file=s.base+(plan?"_plan.bmp":".bmp");
-    std::snprintf(s.path,sizeof(s.path),"%s",file.c_str());
+    if(!hro_minimap_path::copyInput(s.path,file))
+        s.message=tr("Default filename too long. Enter a path.","Nombre demasiado largo. Introduce una ruta.");
     auto g=map->rootNode->getComponent<Gat>();
     if(!hro_validation::complete(g)||g->width<2||g->height<2||g->width>4096||g->height>4096)return;
     s.grid.w=g->width;s.grid.h=g->height;s.grid.types.resize(std::size_t(g->width)*g->height);
@@ -78,11 +78,9 @@ inline void draw(){
     ImGui::Checkbox(tr("Allow replacing existing BMP","Permitir sustituir BMP existente"),&s.overwrite);
     if(ImGui::Button(tr("Export BMP","Exportar BMP"))){
         try {
-            auto path=std::filesystem::u8path(s.path);
+            auto path=hro_minimap_path::fromUtf8(s.path);
             if(path.empty())throw std::runtime_error(tr("Empty path.","Ruta vacia."));
-            auto ext=path.extension().u8string();
-            std::transform(ext.begin(),ext.end(),ext.begin(),[](char c){return c>='A'&&c<='Z'?char(c+32):c;});
-            if(ext!=".bmp")throw std::runtime_error(tr("Use a .bmp extension.","Usa la extension .bmp."));
+            if(!hro_minimap_path::isBmp(path))throw std::runtime_error(tr("Use a .bmp extension.","Usa la extension .bmp."));
             if(std::filesystem::exists(path)&&!s.overwrite)
                 throw std::runtime_error(tr("File exists. Confirm replacement first.","El archivo existe. Confirma la sustitucion."));
             const auto image=s.plan?hro_minimap::technical(s.grid):hro_minimap::classic(s.grid,sizes[s.resolution],s.water,s.markers);
@@ -90,7 +88,7 @@ inline void draw(){
             if(!out||!hro_minimap::writeBmp(out,image))throw std::runtime_error(tr("Cannot write BMP.","No se puede escribir el BMP."));
             out.close();
             if(!out)throw std::runtime_error(tr("Cannot finish writing BMP.","No se puede finalizar el BMP."));
-            s.message=std::string(tr("Saved: ","Guardado: "))+std::filesystem::absolute(path).u8string();
+            s.message=std::string(tr("Saved: ","Guardado: "))+hro_minimap_path::toUtf8(std::filesystem::absolute(path));
         }catch(const std::exception& e){s.message=e.what();}
     }
     ImGui::SameLine();

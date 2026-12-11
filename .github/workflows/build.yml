@@ -16,7 +16,9 @@ jobs:
       - name: Check Python overlay syntax
         run: python3 -m compileall -q overlay
       - name: Test indexed BMP minimap and technical export
-        run: g++ -O2 -std=c++17 -Wall -Wextra -pedantic tests/minimap_core.cpp -o /tmp/minimap_core && /tmp/minimap_core
+        run: g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/minimap_core.cpp -o /tmp/minimap_core && /tmp/minimap_core
+      - name: Test C++20 minimap UTF-8 paths
+        run: g++ -std=c++20 -Wall -Wextra -pedantic -Werror=deprecated-declarations tests/minimap_path.cpp -o /tmp/minimap_path && /tmp/minimap_path
       - name: Test map validation core
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/map_validation.cpp -o /tmp/map_validation && /tmp/map_validation
       - name: Test remake diversity core
