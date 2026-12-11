@@ -154,9 +154,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force source/webp,source/lib/webp | Out-Null
           Copy-Item webp-source/src/webp/decode.h,webp-source/src/webp/types.h source/webp/
-          $libs = @(Get-ChildItem webp-build -Recurse -File -Filter webpdecoder.lib)
-          if ($libs.Count -ne 1) { throw "Expected one static WebP decoder library" }
+          # CMake's MSVC target currently emits libwebpdecoder.lib.
+          # Accept either conventional name, but only the Release decoder,
+          # and normalize it to the filename used by BrowEdit's linker.
+          $libs = @(Get-ChildItem webp-build/Release -File | Where-Object { $_.Name -in @("libwebpdecoder.lib", "webpdecoder.lib") })
+          if ($libs.Count -ne 1) { throw "Expected exactly one static WebP decoder in webp-build/Release" }
+          Write-Host "Using WebP decoder: $($libs[0].FullName)"
           Copy-Item $libs[0].FullName source/lib/webp/webpdecoder.lib
+          if (!(Test-Path source/lib/webp/webpdecoder.lib -PathType Leaf)) { throw "WebP decoder staging failed" }
           Copy-Item webp-source/LICENSE source/docs/libwebp-LICENSE.txt
           Copy-Item webp-source/PATENTS source/docs/libwebp-PATENTS.txt
 
