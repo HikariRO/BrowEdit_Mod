@@ -15,6 +15,8 @@ jobs:
       - uses: actions/checkout@v5
       - name: Check Python overlay syntax
         run: python3 -m compileall -q overlay
+      - name: Test indexed BMP minimap and technical export
+        run: g++ -O2 -std=c++17 -Wall -Wextra -pedantic tests/minimap_core.cpp -o /tmp/minimap_core && /tmp/minimap_core
       - name: Test map validation core
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/map_validation.cpp -o /tmp/map_validation && /tmp/map_validation
       - name: Test remake diversity core
@@ -102,12 +104,19 @@ jobs:
           python overlay/apply_progressive.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Install BMP minimap exporter
+        shell: pwsh
+        run: |
+          Copy-Item overlay/HroMinimap*.h source/browedit/
+          python overlay/apply_minimap.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: microsoft/setup-msbuild@v2
 
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 687'
+        run: Set-Content -Path Version.h -Value '#define VERSION 688'
 
       - name: Build
         working-directory: source
@@ -123,7 +132,7 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.687`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.688`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
@@ -131,14 +140,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HikariRO-BrowEdit-Mod-v3.687
+          name: HikariRO-BrowEdit-Mod-v3.688
           path: dist
 
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.687.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.687-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.688.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.688-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -161,11 +170,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.687"
-          $archive = "HikariRO-BrowEdit-Mod-v3.687.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.687-update.zip"
+          $tag = "v3.688"
+          $archive = "HikariRO-BrowEdit-Mod-v3.688.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.688-update.zip"
           $notes = @"
-          HikariRO BrowEdit Mod v3.687
+          HikariRO BrowEdit Mod v3.688
 
           El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe.
           Para actualizar una instalacion existente, usar el ZIP update y extraerlo en la carpeta padre.
@@ -174,5 +183,5 @@ jobs:
           if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
             gh release upload $tag $archive "$archive.sha256" $update "$update.sha256" --clobber --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.687" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
+            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.688" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
           }
