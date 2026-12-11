@@ -135,7 +135,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $commit = (git -C webp-source rev-parse HEAD).Trim()
           if ($commit -ne "4fa21912338357f89e4fd51cf2368325b59e9bd9") { throw "Unexpected libwebp source revision" }
-          cmake -S webp-source -B webp-build -G "Visual Studio 17 2022" -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=OFF -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_LIBWEBPMUX=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF -DWEBP_USE_THREAD=OFF
+          # Match the installed Visual Studio instance, not the runner label.
+          # BrowEdit uses v143 and /MT in Release; build WebP the same way.
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          $instances = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json)
+          if ($instances.Count -ne 1) { throw "No Visual Studio C++ build instance found" }
+          $vs = $instances[0]
+          $major = ([version]$vs.installationVersion).Major
+          $capabilities = cmake -E capabilities | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $generators = @($capabilities.generators | Where-Object { $_.name -match "^Visual Studio $major " })
+          if ($generators.Count -ne 1) { throw "CMake does not support installed Visual Studio major version $major" }
+          $generator = $generators[0].name
+          Write-Host "Building WebP with $generator, toolset v143, static CRT"
+          cmake -S webp-source -B webp-build -G "$generator" -A x64 -T v143 "-DCMAKE_GENERATOR_INSTANCE=$($vs.installationPath)" -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=OFF -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_LIBWEBPMUX=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF -DWEBP_USE_THREAD=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build webp-build --config Release --target webpdecoder --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
