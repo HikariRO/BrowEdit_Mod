@@ -162,8 +162,15 @@ jobs:
           Write-Host "Using WebP decoder: $($libs[0].FullName)"
           Copy-Item $libs[0].FullName source/lib/webp/webpdecoder.lib
           if (!(Test-Path source/lib/webp/webpdecoder.lib -PathType Leaf)) { throw "WebP decoder staging failed" }
-          Copy-Item webp-source/LICENSE source/docs/libwebp-LICENSE.txt
-          Copy-Item webp-source/PATENTS source/docs/libwebp-PATENTS.txt
+          # The pinned upstream revision calls its BSD license COPYING.
+          New-Item -ItemType Directory -Force source/docs | Out-Null
+          Copy-Item -LiteralPath webp-source/COPYING -Destination source/docs/libwebp-LICENSE.txt
+          Copy-Item -LiteralPath webp-source/PATENTS -Destination source/docs/libwebp-PATENTS.txt
+          foreach ($notice in @("libwebp-LICENSE.txt", "libwebp-PATENTS.txt")) {
+            if (!(Test-Path "source/docs/$notice" -PathType Leaf) -or (Get-Item "source/docs/$notice").Length -eq 0) {
+              throw "Missing or empty WebP license notice: $notice"
+            }
+          }
 
       - name: Set build version
         shell: pwsh
@@ -210,6 +217,8 @@ jobs:
             try {
               $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
               if ($names -notcontains "HRO_BrowEdit/HRO_BrowEdit.exe" -or
+                  $names -notcontains "HRO_BrowEdit/docs/libwebp-LICENSE.txt" -or
+                  $names -notcontains "HRO_BrowEdit/docs/libwebp-PATENTS.txt" -or
                   @($names | Where-Object { $_ -notlike "HRO_BrowEdit/*" }).Count -ne 0 -or
                   @($names | Where-Object { $_ -match '(^|/)(config\.json|imgui\.ini)$' }).Count -ne 0) {
                 throw "Invalid package layout: $file"
