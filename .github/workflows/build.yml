@@ -19,6 +19,8 @@ jobs:
         run: g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/minimap_core.cpp -o /tmp/minimap_core && /tmp/minimap_core
       - name: Test C++20 minimap UTF-8 paths
         run: g++ -std=c++20 -Wall -Wextra -pedantic -Werror=deprecated-declarations tests/minimap_path.cpp -o /tmp/minimap_path && /tmp/minimap_path
+      - name: Test image plan classification and GAT roundtrip
+        run: g++ -std=c++20 -Wall -Wextra -pedantic tests/plan_core.cpp -o /tmp/plan_core && /tmp/plan_core
       - name: Test map validation core
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/map_validation.cpp -o /tmp/map_validation && /tmp/map_validation
       - name: Test remake diversity core
@@ -113,12 +115,19 @@ jobs:
           python overlay/apply_minimap.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Install image plan importer
+        shell: pwsh
+        run: |
+          Copy-Item overlay/HroPlan*.h source/browedit/
+          python overlay/apply_plan.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: microsoft/setup-msbuild@v2
 
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 688'
+        run: Set-Content -Path Version.h -Value '#define VERSION 689'
 
       - name: Build
         working-directory: source
@@ -134,7 +143,7 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.688`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.689`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
@@ -142,14 +151,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HikariRO-BrowEdit-Mod-v3.688
+          name: HikariRO-BrowEdit-Mod-v3.689
           path: dist
 
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.688.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.688-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.689.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.689-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -172,11 +181,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.688"
-          $archive = "HikariRO-BrowEdit-Mod-v3.688.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.688-update.zip"
+          $tag = "v3.689"
+          $archive = "HikariRO-BrowEdit-Mod-v3.689.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.689-update.zip"
           $notes = @"
-          HikariRO BrowEdit Mod v3.688
+          HikariRO BrowEdit Mod v3.689
 
           El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe.
           Para actualizar una instalacion existente, usar el ZIP update y extraerlo en la carpeta padre.
@@ -185,5 +194,5 @@ jobs:
           if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
             gh release upload $tag $archive "$archive.sha256" $update "$update.sha256" --clobber --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.688" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
+            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.689" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
           }
