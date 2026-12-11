@@ -30,8 +30,10 @@ int main(){
     Raster snow{16,16,std::vector<RGB>(256,{229,233,236})};
     for(int y=0;y<16;++y)snow.pixels[y*16+8]={125,121,120};
     assert(brightRaster(snow));
+    // A three-cell wall survives footprint voting.
+    for(int y=0;y<16;++y)for(int x=7;x<=9;++x)snow.pixels[y*16+x]={125,121,120};
     auto map=illustrated(snow,8,8,samples);assert(scan(map.gat).regions==2);
-    paint(map,8,8,1,Stairs);assert(scan(map.gat).regions==1);
+    paint(map,8,8,2,Stairs);assert(scan(map.gat).regions==1);
     paint(map,15,15,3,Ground);assert(!hro_minimap::playable(map.gat,15,15));
     auto isolated=convert(r,4,4,Mode::Classic,90);
     paint(isolated,0,0,0,Ground);assert(removeSmallRegions(isolated,1)==1);
@@ -45,4 +47,20 @@ int main(){
     auto a1=dungeon(150,150,1,3,3),a2=dungeon(150,150,2,3,3);
     assert(layoutDifference(a1.gat,a2.gat)>10);
     for(int c=2;c<=5;++c)assert(scan(dungeon(32,32,55,c,4).gat).regions==1);
+    for(unsigned seed=0;seed<16;++seed){
+        for(int d=2;d<=5;++d)assert(scan(irregularDungeon(32,64,seed,d,4,35).gat).regions==1);
+        auto p=fromReference(a1.gat,150,150,seed,4,3,65);
+        assert(scan(p.gat).regions==1&&layoutDifference(a1.gat,p.gat)>=55);
+        assert(p.gat.types==fromReference(a1.gat,150,150,seed,4,3,65).gat.types);
+    }
+    Raster art{32,32,std::vector<RGB>(1024,{229,233,236})};
+    for(int y=0;y<32;++y)for(int x=0;x<10;++x)art.pixels[y*32+x]={201,225,233};
+    assert(suggestedMode(art)==Mode::Illustrated);
+    Plan repair{{12,8,std::vector<hro_minimap::Byte>(96,1)},0,std::vector<hro_minimap::Byte>(96,Cliff)};
+    for(int y=1;y<7;++y)for(int x=1;x<10;++x)if(x<4||x>6)paint(repair,x,y,0,Ground);
+    assert(scan(repair.gat).regions==2);
+    auto protectedWater=repair;
+    for(int y=0;y<7;++y)paint(protectedWater,5,y,0,Water);
+    assert(bridgeShortGaps(protectedWater)==0);
+    assert(bridgeShortGaps(repair)==3&&scan(repair.gat).regions==1);
 }

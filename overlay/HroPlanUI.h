@@ -9,6 +9,8 @@
 #include <browedit/Node.h>
 #include <browedit/components/Gnd.h>
 #include <browedit/components/Gat.h>
+#include <browedit/components/Rsw.h>
+#include <chrono>
 #include <browedit/util/FileIO.h>
 #include <browedit/Localization.h>
 #include <stb/stb_image.h>
@@ -19,7 +21,12 @@ namespace hro_plan_ui {
 inline const char* tr(const char* en,const char* es){return i18n::spanish?es:en;}
 struct State {
     bool pending=false,dirty=false,architecture=false;
-    int seed=12345,rooms=3,passage=3,role=0,brush=3;
+    int seed=12345,rooms=4,passage=3,role=0,brush=3,novelty=65;
+    bool useMaterials=true,hasEnvironment=false;
+    decltype(Rsw::light) referenceLight{};
+    decltype(Rsw::fog) referenceFog{};
+    std::vector<std::string> floors, walls;
+    std::string referenceName,blackTex;
     std::vector<hro_plan::Sample> samples=hro_plan::snowSamples();
     hro_minimap::Grid reference;
     char path[2048]{},name[64]="hro_new_map",filter[128]{};
@@ -33,9 +40,16 @@ struct State {
 inline State& state(){static State s;return s;}
 inline void open(BrowEdit* editor,bool architecture=false){
     auto& s=state();s=State{};s.pending=true;s.architecture=architecture;s.dirty=architecture;
-    if(architecture)hro_minimap_path::copyInput(s.name,"hro_new_dungeon");
+    if(architecture){
+        hro_minimap_path::copyInput(s.name,"hro_new_dungeon");
+        s.seed=int(std::chrono::steady_clock::now().time_since_epoch().count()&0x7fffffff);
+    }
     if(editor->activeMapView){
         auto map=editor->activeMapView->map;
+        s.referenceName=map->name;
+        if(auto rsw=map->rootNode->getComponent<Rsw>()){
+            s.referenceLight=rsw->light;s.referenceFog=rsw->fog;s.hasEnvironment=true;
+        }
         auto g=map->rootNode->getComponent<Gnd>();
         auto gat=map->rootNode->getComponent<Gat>();
         if(gat&&gat->width>=2&&gat->height>=2&&gat->width<=4096&&gat->height<=4096){
@@ -53,12 +67,22 @@ inline void open(BrowEdit* editor,bool architecture=false){
                 auto slash=f.find_last_of("/\\");
                 auto leaf=f.substr(slash==std::string::npos?0:slash+1);
                 std::transform(leaf.begin(),leaf.end(),leaf.begin(),[](char c){return c>='A'&&c<='Z'?char(c+32):c;});
-                if(!f.empty()&&leaf!="black.bmp")++weights[t];
+                if(leaf=="black.bmp")s.blackTex=f;
+                else if(!f.empty()&&f.size()<40)++weights[t];
             };
+            std::vector<float> heights;
             for(int y=0;y<g->height;++y)for(int x=0;x<g->width;++x){
                 auto c=g->cubes[x][y];if(!c)continue;
                 if(hro_minimap::valid(s.reference)&&hro_plan::floor(s.reference,x,y))add(c->tileUp,floors);
                 add(c->tileSide,walls);add(c->tileFront,walls);
+                if(c->tileSide>=0&&x+1<g->width&&g->cubes[x+1][y]){
+                    float d=std::abs(c->h2-g->cubes[x+1][y]->h1);
+                    if(std::isfinite(d)&&d>=10&&d<=100)heights.push_back(d);
+                }
+                if(c->tileFront>=0&&y+1<g->height&&g->cubes[x][y+1]){
+                    float d=std::abs(c->h3-g->cubes[x][y+1]->h1);
+                    if(std::isfinite(d)&&d>=10&&d<=100)heights.push_back(d);
+                }
             }
             auto pick=[&](const std::vector<int>& v){
                 auto i=std::max_element(v.begin(),v.end());
@@ -66,6 +90,18 @@ inline void open(BrowEdit* editor,bool architecture=false){
             };
             s.floorTex=pick(floors);s.wallTex=pick(walls);
             if(s.wallTex.empty())s.wallTex=s.floorTex;
+            auto palette=[&](std::vector<int> weights,std::vector<std::string>& dst){
+                for(int i=0;i<4;++i){
+                    auto it=std::max_element(weights.begin(),weights.end());
+                    if(it==weights.end()||*it<=0)break;
+                    dst.push_back(g->textures[std::size_t(it-weights.begin())]->file);*it=0;
+                }
+            };
+            palette(floors,s.floors);palette(walls,s.walls);
+            if(!heights.empty()){
+                auto mid=heights.begin()+heights.size()/2;
+                std::nth_element(heights.begin(),mid,heights.end());s.wallHeight=int(*mid);
+            }
         }
     }
 }
@@ -73,7 +109,7 @@ inline void acceptRaster(State& s,hro_plan::Raster raster){
     s.raster=std::move(raster);s.dirty=true;s.message.clear();
     // Suggest light-floor interpretation for predominantly bright artwork.
     // Technical and illustrated modes remain explicit user choices.
-    s.mode=hro_plan::brightRaster(s.raster)?1:0;
+    s.mode=int(hro_plan::suggestedMode(s.raster));
     s.threshold=s.mode==1?150:90;
 }
 inline void load(State& s){
@@ -125,7 +161,7 @@ inline void load(State& s){
 inline void rebuild(State& s){
     const int minSize=s.architecture?32:4;
     s.w=(std::max)(minSize,(std::min)(512,s.w));s.h=(std::max)(minSize,(std::min)(512,s.h));
-    if(s.architecture)s.plan=hro_plan::dungeon(s.w,s.h,unsigned(s.seed),s.rooms,s.passage);
+    if(s.architecture)s.plan=hro_plan::fromReference(s.reference,s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty);
     else if(s.mode==3)s.plan=hro_plan::illustrated(s.raster,s.w,s.h,s.samples);
     else s.plan=hro_plan::convert(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold);
     s.stats=hro_plan::scan(s.plan.gat);s.dirty=false;
@@ -170,8 +206,11 @@ inline void create(BrowEdit* editor,State& s){
     if(name.empty()||name.size()>24||name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
         throw std::runtime_error(tr("Use 1-24 letters, numbers or underscores.","Usa 1-24 letras, numeros o guiones bajos."));
     s.stats=hro_plan::scan(s.plan.gat);
-    if(s.architecture&&hro_minimap::valid(s.reference)&&hro_plan::layoutDifference(s.reference,s.plan.gat)<35)
+    if(s.architecture&&hro_minimap::valid(s.reference)&&hro_plan::layoutDifference(s.reference,s.plan.gat)<s.novelty)
         throw std::runtime_error(tr("Layout too similar; change seed.","Distribucion demasiado similar; cambia la semilla."));
+    if(s.architecture&&hro_minimap::valid(s.reference)&&
+        std::abs(hro_plan::densityPercent(s.reference)-hro_plan::densityPercent(s.plan.gat))>15)
+        throw std::runtime_error(tr("Walkable coverage differs too much; adjust rooms or seed.","La superficie transitable difiere demasiado; ajusta salas o semilla."));
     if(s.stats.regions!=1||s.plan.unknown)throw std::runtime_error(tr("The plan must have one connected region and no unknown colors.","El plano debe tener una region conectada y ningun color desconocido."));
     if(s.floorTex.empty()||s.wallTex.empty()||!util::FileIO::exists("data\\texture\\"+s.floorTex)||!util::FileIO::exists("data\\texture\\"+s.wallTex))
         throw std::runtime_error(tr("Select two available game textures.","Selecciona dos texturas disponibles del juego."));
@@ -181,14 +220,39 @@ inline void create(BrowEdit* editor,State& s){
     for(auto m:editor->maps)if(m&&m->name==root+".rsw")throw std::runtime_error("Map is already open.");
     auto map=std::make_unique<Map>(root+".rsw",s.w,s.h,editor);
     auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
-    g->textures.push_back(new Gnd::Texture("",s.floorTex));g->textures.push_back(new Gnd::Texture("",s.wallTex));
+    if(s.hasEnvironment&&s.useMaterials){
+        auto rsw=map->rootNode->getComponent<Rsw>();rsw->light=s.referenceLight;rsw->fog=s.referenceFog;
+    }
+    // Only material names and environmental parameters are reused.
+    // No original geometry, lightmaps, or object coordinates are copied.
+    auto addTexture=[&](const std::string& f){
+        for(int i=0;i<int(g->textures.size());++i)if(g->textures[i]->file==f)return i;
+        g->textures.push_back(new Gnd::Texture("",f));return int(g->textures.size())-1;
+    };
+    std::vector<int> floorIds{addTexture(s.floorTex)},wallIds{addTexture(s.wallTex)};
+    auto append=[&](const std::vector<std::string>& palette,std::vector<int>& ids){
+        for(auto& f:palette)if(util::FileIO::exists("data\\texture\\"+f)){
+            int id=addTexture(f);if(std::find(ids.begin(),ids.end(),id)==ids.end())ids.push_back(id);
+        }
+    };
+    int black=-1;
+    if(s.useMaterials){
+        append(s.floors,floorIds);append(s.walls,wallIds);
+        if(!s.blackTex.empty()&&util::FileIO::exists("data\\texture\\"+s.blackTex))black=addTexture(s.blackTex);
+    }
+    auto material=[&](const std::vector<int>& ids,int x,int y){
+        unsigned hash=unsigned(x/4)*73856093u ^ unsigned(y/4)*19349663u ^ unsigned(s.seed);
+        hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;
+        if(ids.size()<2||hash%100<75)return ids[0];
+        return ids[1+(hash/100)%(ids.size()-1)];
+    };
     auto floor=[&](int x,int y){return hro_plan::floor(s.plan.gat,x,y);};
     for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x){
         auto c=g->cubes[x][y];bool f=floor(x,y);
         c->h1=c->h2=c->h3=c->h4=f?0.0f:-float(s.wallHeight);
-        c->tileUp=f?tile(g,0):-1;
-        c->tileSide=x+1<s.w&&f!=floor(x+1,y)?tile(g,1):-1;
-        c->tileFront=y+1<s.h&&f!=floor(x,y+1)?tile(g,1):-1;
+        c->tileUp=f?tile(g,short(material(floorIds,x,y))):(black>=0?tile(g,short(black)):-1);
+        c->tileSide=x+1<s.w&&f!=floor(x+1,y)?tile(g,short(material(wallIds,x,y))):-1;
+        c->tileFront=y+1<s.h&&f!=floor(x,y+1)?tile(g,short(material(wallIds,x,y))):-1;
         c->calcNormal();
     }
     for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x){
@@ -203,14 +267,20 @@ inline void create(BrowEdit* editor,State& s){
     editor->activeMapView=&editor->mapViews.back();
 }
 inline void draw(BrowEdit* editor){
-    auto& s=state();const char* id=tr("New map from minimap###HroPlan","Nuevo desde minimapa###HroPlan");
+    auto& s=state();const char* id=s.architecture?
+        tr("New map from open map###HroPlan","Generar mapa nuevo desde abierto###HroPlan"):
+        tr("New map from minimap###HroPlan","Nuevo desde minimapa###HroPlan");
     if(s.pending){ImGui::OpenPopup(id);s.pending=false;}
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
     if(s.architecture){
-        ImGui::TextWrapped("%s",tr("New rooms and passages, not a reconstruction. Uses selected game textures; no source models are copied.",
-            "Nuevas salas y pasillos, no una copia. Usa las texturas seleccionadas; no copia modelos."));
+        ImGui::Text("%s: %s",tr("Reference","Referencia"),s.referenceName.c_str());
+        ImGui::TextWrapped("%s",tr("Independent irregular layout. Reference materials and global lighting; no copied geometry or models.",
+            "Distribucion irregular nueva. Materiales e iluminacion global de referencia; sin copiar geometria ni modelos."));
         if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
-        if(ImGui::SliderInt(tr("Room grid","Rejilla de salas"),&s.rooms,2,5))s.dirty=true;
+        ImGui::SameLine();
+        if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}
+        if(ImGui::SliderInt(tr("Room complexity","Complejidad de salas"),&s.rooms,2,5))s.dirty=true;
+        if(ImGui::SliderInt(tr("Minimum layout difference","Diferencia minima de distribucion"),&s.novelty,55,80,"%d%%"))s.dirty=true;
         if(ImGui::SliderInt(tr("Passage width GND","Anchura pasillos GND"),&s.passage,1,4))s.dirty=true;
     }else{
     ImGui::SetNextItemWidth(340);
@@ -317,13 +387,28 @@ inline void draw(BrowEdit* editor){
             }
             ImGui::SameLine();
             if(ImGui::Button(tr("Reset interpretation","Restablecer interpretacion")))rebuild(s);
+            if(s.mode==3){
+                if(ImGui::Button(tr("Connect short gaps (review!)","Conectar cortes cortos (revisar!)"))){
+                    int changed=hro_plan::bridgeShortGaps(s.plan);s.stats=hro_plan::scan(g);
+                    s.message=std::string(tr("New walkable cells: ","Nuevas celdas transitables: "))+std::to_string(changed);
+                }
+                ImGui::TextWrapped("%s",tr("Optional repair can open cliff cuts; review before creating. Water, buildings and trees are protected by their detected roles.",
+                    "La reparacion opcional puede abrir cortes de acantilado; revisa antes de crear. Protege agua, edificios y arboles segun su clase detectada."));
+            }
             ImGui::TextWrapped("%s",tr("Paint on the interpreted plan. Changing image, samples or dimensions resets manual edits.",
                 "Pinta sobre el plano interpretado. Cambiar imagen, muestras o dimensiones restablece las correcciones manuales."));
         }
-        if(s.architecture&&hro_minimap::valid(s.reference))
-            ImGui::Text("%s: %d%%",tr("Layout difference vs reference","Diferencia de distribucion respecto a referencia"),hro_plan::layoutDifference(s.reference,g));
+        if(s.architecture&&hro_minimap::valid(s.reference)){
+            int diff=hro_plan::layoutDifference(s.reference,g);
+            int density=hro_plan::densityPercent(g),original=hro_plan::densityPercent(s.reference);
+            ImGui::Text("%s: %d%% / %d%%",tr("Difference / minimum","Diferencia / minimo"),diff,s.novelty);
+            ImGui::Text("%s: %d%% / %d%%",tr("Walkable area new / reference","Superficie transitable nueva / referencia"),density,original);
+            if(diff<s.novelty||std::abs(density-original)>15)
+                ImGui::TextWrapped("%s",tr("Candidate not valid. Try another seed or room complexity.","Candidato no valido. Cambia la semilla o complejidad."));
+        }
         ImGui::Text("%s: %d | %s: %d | %s: %d",tr("Walkable","Transitables"),s.stats.cells,tr("Regions","Regiones"),s.stats.regions,tr("Unknown","Desconocidos"),s.plan.unknown);
     }
+    if(s.hasEnvironment)ImGui::Checkbox(tr("Reuse reference materials and global lighting","Reutilizar materiales e iluminacion global de referencia"),&s.useMaterials);
     ImGui::SliderInt(tr("Wall height","Altura pared"),&s.wallHeight,10,100);
     if(ImGui::Button(tr("List game textures","Listar texturas del juego")))try{loadTextures(s);}catch(const std::exception& e){s.message=e.what();}
     ImGui::InputText(tr("Texture filter","Filtro de texturas"),s.filter,sizeof(s.filter));

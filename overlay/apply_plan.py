@@ -11,7 +11,7 @@ replace('hotkeyMenuItem(i18n::tr("Open"), HotkeyAction::Global_Load);',
 '''hotkeyMenuItem(i18n::tr("Open"), HotkeyAction::Global_Load);
         if (ImGui::MenuItem(i18n::spanish?"Nuevo desde minimapa...":"New from minimap..."))
             hro_plan_ui::open(this);
-        if (ImGui::MenuItem(i18n::spanish?"Nuevo diseno de dungeon...":"New dungeon layout..."))
+        if (ImGui::MenuItem(i18n::spanish?"Generar mapa nuevo desde abierto...":"Generate new map from open map...",nullptr,false,activeMapView!=nullptr))
             hro_plan_ui::open(this,true);''')
 for label in ("Remake current map...","Save as ","Export to folder","Export mapdata for lightmapping"):
     replace(f'if (activeMapView && ImGui::MenuItem(i18n::tr("{label}")))',

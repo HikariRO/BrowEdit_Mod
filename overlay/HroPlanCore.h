@@ -2,6 +2,7 @@
 #include "HroMinimapCore.h"
 #include <cstddef>
 #include <random>
+#include <cmath>
 namespace hro_plan {
 enum class Mode { Classic, Light, Technical, Illustrated };
 struct Raster {int w=0,h=0;std::vector<hro_minimap::RGB> pixels;};
@@ -53,6 +54,27 @@ inline bool brightRaster(const Raster& r){
     return bright*100>=n*55;
 }
 struct Plan {hro_minimap::Grid gat;int unknown=0;std::vector<hro_minimap::Byte> roles;};
+// Select exact technical palettes first; a colorful image is artwork, not
+// a dark-floor RO minimap. Plain light/dark masks retain their old modes.
+inline Mode suggestedMode(const Raster& r){
+    if(!valid(r))return Mode::Classic;
+    std::size_t n=0,exact=0,colorful=0,white=0,black=0,gray=0;
+    for(int y=0;y<r.h;y+=4)for(int x=0;x<r.w;x+=4){
+        auto c=r.pixels[std::size_t(y)*r.w+x];++n;
+        if(classify(c,Mode::Technical,90)>=0)++exact;
+        int lo=(std::min)({int(c[0]),int(c[1]),int(c[2])});
+        int hi=(std::max)({int(c[0]),int(c[1]),int(c[2])});
+        if(c==hro_minimap::RGB{255,0,255}||(c[0]>160&&c[1]<90&&c[2]<90))continue;
+        colorful+=hi-lo>=12;
+        white+=lo>=245;black+=hi<=5;gray+=hi-lo<8&&lo>=130&&hi<=175;
+    }
+    if(exact*100>=n*99&&exact>0){
+        if((white+black)*100>=n*99)return white>black?Mode::Light:Mode::Technical;
+        return Mode::Technical;
+    }
+    if(colorful*100>=n*8&&gray*100<n*65)return Mode::Illustrated;
+    return brightRaster(r)?Mode::Light:Mode::Classic;
+}
 inline Plan illustrated(const Raster& r,int w,int h,const std::vector<Sample>& samples){
     if(!valid(r)||w<4||h<4||w>512||h>512)throw std::invalid_argument("invalid plan dimensions");
     Plan p{{w*2,h*2,std::vector<hro_minimap::Byte>(std::size_t(w)*h*4,1)},0,{}};
@@ -61,7 +83,18 @@ inline Plan illustrated(const Raster& r,int w,int h,const std::vector<Sample>& s
         const int px=int((2LL*x+1)*r.w/(2*p.gat.w));
         const int py=int((2LL*(p.gat.h-1-y)+1)*r.h/(2*p.gat.h));
         const auto i=std::size_t(y)*p.gat.w+x;
-        const int role=roleOf(r.pixels[std::size_t(py)*r.w+px],samples);
+        // Vote within the source footprint of this cell, not a single pixel.
+        // Ties prefer obstacles, and preserve narrow cliff/water strokes.
+        int votes[6]{};
+        const int sx=(std::max)(1,r.w/(p.gat.w*3)),sy=(std::max)(1,r.h/(p.gat.h*3));
+        for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+            int xx=(std::max)(0,(std::min)(r.w-1,px+dx*sx));
+            int yy=(std::max)(0,(std::min)(r.h-1,py+dy*sy));
+            ++votes[roleOf(r.pixels[std::size_t(yy)*r.w+xx],samples)];
+        }
+        int role=Cliff;
+        for(int k=0;k<6;++k)if(votes[k]>votes[role]||
+            (votes[k]==votes[role]&&!passableRole(k)&&passableRole(role)))role=k;
         p.roles[i]=hro_minimap::Byte(role);p.gat.types[i]=passableRole(role)?0:1;
     }
     return p;
@@ -149,6 +182,83 @@ inline int layoutDifference(const hro_minimap::Grid& a,const hro_minimap::Grid& 
     }
     return united?different*100/united:0;
 }
+// Independent irregular architecture. Subdivide by varying aspect ratio
+// and random cuts; create rooms of variable size and offset within leaves.
+// Connect sibling subtrees, then selected extra edges for loops.
+inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int density){
+    if(w<32||h<32||w>512||h>512)throw std::invalid_argument("dungeon dimensions");
+    depth=(std::max)(2,(std::min)(5,depth));passage=(std::max)(1,(std::min)(4,passage));
+    density=(std::max)(12,(std::min)(78,density));
+    std::mt19937 rng(seed);
+    std::vector<unsigned char> mask(std::size_t(w)*h,0);
+    auto carve=[&](int x,int y){if(x>0&&y>0&&x<w-1&&y<h-1)mask[std::size_t(y)*w+x]=1;};
+    struct Point{int x,y;};
+    std::vector<Point> rooms;
+    auto join=[&](Point a,Point b){
+        auto line=[&](Point p,Point q){
+            for(;;){
+                for(int dy=-(passage-1)/2;dy<=passage/2;++dy)
+                    for(int dx=-(passage-1)/2;dx<=passage/2;++dx)carve(p.x+dx,p.y+dy);
+                if(p.x==q.x&&p.y==q.y)break;
+                if(p.x!=q.x)p.x+=p.x<q.x?1:-1;else p.y+=p.y<q.y?1:-1;
+            }
+        };
+        Point mid=rng()%2?Point{a.x,b.y}:Point{b.x,a.y};
+        line(a,mid);line(mid,b);
+    };
+    auto split=[&](auto&& self,int x,int y,int rw,int rh,int d)->Point{
+        bool vertical=rw*5>rh*7||(rw*7>=rh*5&&rng()%2);
+        if(vertical&&rw<22)vertical=false;
+        if(!vertical&&rh<22&&rw>=22)vertical=true;
+        if(d>0&&(vertical?rw:rh)>=22){
+            int extent=vertical?rw:rh;
+            int cut=(std::max)(10,(std::min)(extent-10,extent*(35+int(rng()%31))/100));
+            Point a=vertical?self(self,x,y,cut,rh,d-1):self(self,x,y,rw,cut,d-1);
+            Point b=vertical?self(self,x+cut,y,rw-cut,rh,d-1):self(self,x,y+cut,rw,rh-cut,d-1);
+            join(a,b);return rng()%2?a:b;
+        }
+        int fill=(std::max)(35,(std::min)(96,int(std::sqrt(density/100.0)*100)+int(rng()%21)-10));
+        int aw=(std::max)(3,(rw-2)*fill/100),ah=(std::max)(3,(rh-2)*fill/100);
+        aw=(std::min)(rw-2,aw);ah=(std::min)(rh-2,ah);
+        int l=x+1+int(rng()%unsigned(rw-aw-1)),t=y+1+int(rng()%unsigned(rh-ah-1));
+        for(int yy=t;yy<t+ah;++yy)for(int xx=l;xx<l+aw;++xx)carve(xx,yy);
+        Point p{l+aw/2,t+ah/2};rooms.push_back(p);return p;
+    };
+    split(split,1,1,w-2,h-2,depth);
+    for(std::size_t i=0;i<rooms.size();++i)if(rooms.size()>2&&rng()%100<45){
+        std::size_t j=i;int best=w+h;
+        for(std::size_t k=0;k<rooms.size();++k)if(i!=k){
+            int d=std::abs(rooms[i].x-rooms[k].x)+std::abs(rooms[i].y-rooms[k].y);
+            if(d<best){best=d;j=k;}
+        }
+        if(j!=i)join(rooms[i],rooms[j]);
+    }
+    Plan p{{w*2,h*2,std::vector<hro_minimap::Byte>(std::size_t(w)*h*4,1)},0,{}};
+    for(int y=0;y<p.gat.h-1;++y)for(int x=0;x<p.gat.w-1;++x)
+        if(mask[std::size_t(y/2)*w+x/2])p.gat.types[std::size_t(y)*p.gat.w+x]=0;
+    return p;
+}
+inline int densityPercent(const hro_minimap::Grid& g){
+    if(!hro_minimap::valid(g))return 0;
+    int n=0;
+    for(int y=0;y<g.h-1;++y)for(int x=0;x<g.w-1;++x)n+=hro_minimap::playable(g,x,y);
+    return int(100LL*n/(std::size_t(g.w-1)*(g.h-1)));
+}
+inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed,int depth,int passage,int minimum){
+    const int density=hro_minimap::valid(ref)?densityPercent(ref):35;
+    Plan best;int bestScore=-1000000;
+    for(unsigned i=0;i<16;++i){
+        auto p=irregularDungeon(w,h,seed+0x9e3779b9u*i,depth,passage,
+            density-12+int(i%5)*5);
+        int delta=hro_minimap::valid(ref)?layoutDifference(ref,p.gat):100;
+        int error=std::abs(densityPercent(p.gat)-density);
+        // Prefer candidates satisfying both novelty and coverage, not just
+        // layouts with very little floor. Never silently lower the minimum.
+        int score=(delta>=minimum?10000:0)+(error<=15?1000:0)+delta-error*5;
+        if(score>bestScore){bestScore=score;best=std::move(p);}
+    }
+    return best;
+}
 inline Plan convert(const Raster& r,int w,int h,Mode mode,int threshold){
     if(!valid(r)||w<4||h<4||w>512||h>512)throw std::invalid_argument("invalid plan dimensions");
     Plan p{{w*2,h*2,std::vector<hro_minimap::Byte>(std::size_t(w)*h*4,1)},0,{}};
@@ -190,5 +300,49 @@ inline Stats scan(const hro_minimap::Grid& g){
         s.cells+=int(q.size());s.largest=(std::max)(s.largest,int(q.size()));
     }
     return s;
+}
+// Explicit repair only: bridge a short gap between distinct regions,
+// never across classified water, tree, or building. At most 64 new
+// cells per invocation, and report the changes; manual review remains.
+inline int bridgeShortGaps(Plan& p,int gap=3){
+    auto& g=p.gat;if(!hro_minimap::valid(g)||p.roles.size()!=g.types.size())return 0;
+    gap=(std::max)(1,(std::min)(4,gap));
+    std::vector<int> labels(g.types.size(),-1),q,parent;
+    for(int y=0;y<g.h-1;++y)for(int x=0;x<g.w-1;++x){
+        int i=y*g.w+x;if(labels[i]>=0||!hro_minimap::playable(g,x,y))continue;
+        int id=int(parent.size());parent.push_back(id);q.clear();q.push_back(i);labels[i]=id;
+        for(std::size_t k=0;k<q.size();++k){
+            int a=q[k],xx=a%g.w,yy=a/g.w;
+            const int dx[]={-1,1,0,0},dy[]={0,0,-1,1};
+            for(int j=0;j<4;++j){
+                int nx=xx+dx[j],ny=yy+dy[j];if(!hro_minimap::playable(g,nx,ny))continue;
+                int b=ny*g.w+nx;if(labels[b]<0){labels[b]=id;q.push_back(b);}
+            }
+        }
+    }
+    auto root=[&](int a){while(parent[a]!=a){parent[a]=parent[parent[a]];a=parent[a];}return a;};
+    int changed=0;
+    for(int d=1;d<=gap;++d)for(int y=0;y<g.h-1;++y)for(int x=0;x<g.w-1;++x){
+        int a=y*g.w+x;if(labels[a]<0)continue;
+        for(int axis=0;axis<2;++axis){
+            int dx=axis==0,dy=axis==1;
+            int xx=x+dx*(d+1),yy=y+dy*(d+1);
+            if(!hro_minimap::playable(g,xx,yy))continue;
+            int b=yy*g.w+xx;if(labels[b]<0||root(labels[a])==root(labels[b]))continue;
+            bool ok=true;
+            for(int k=1;k<=d;++k){
+                int i=(y+dy*k)*g.w+x+dx*k;
+                if(g.types[i]!=1||p.roles[i]!=Cliff){ok=false;break;}
+            }
+            if(!ok||changed+d>64)continue;
+            parent[root(labels[b])]=root(labels[a]);
+            for(int k=1;k<=d;++k){
+                int i=(y+dy*k)*g.w+x+dx*k;
+                g.types[i]=0;p.roles[i]=Stairs;labels[i]=labels[a];++changed;
+            }
+            if(changed>=64)return changed;
+        }
+    }
+    return changed;
 }
 }

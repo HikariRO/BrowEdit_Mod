@@ -183,7 +183,7 @@ jobs:
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 692'
+        run: Set-Content -Path Version.h -Value '#define VERSION 693'
 
       - name: Build
         working-directory: source
@@ -199,7 +199,7 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.692`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.693`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
@@ -210,8 +210,8 @@ jobs:
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.692.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.692-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.693.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.693-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -236,10 +236,10 @@ jobs:
         with:
           name: release-candidate
           path: |
-            HikariRO-BrowEdit-Mod-v3.692.zip
-            HikariRO-BrowEdit-Mod-v3.692-update.zip
-            HikariRO-BrowEdit-Mod-v3.692.zip.sha256
-            HikariRO-BrowEdit-Mod-v3.692-update.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.693.zip
+            HikariRO-BrowEdit-Mod-v3.693-update.zip
+            HikariRO-BrowEdit-Mod-v3.693.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.693-update.zip.sha256
           if-no-files-found: error
 
   security-scan:
@@ -288,7 +288,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="v3.692"
+          tag="v3.693"
           archive="HikariRO-BrowEdit-Mod-$tag.zip"
           update="HikariRO-BrowEdit-Mod-$tag-update.zip"
           (cd candidate && sha256sum --check ../reports/VERIFIED-SHA256.txt)
