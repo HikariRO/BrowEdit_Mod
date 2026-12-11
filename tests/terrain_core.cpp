@@ -51,6 +51,16 @@ int main() {
     assert(backingCells(8,7,backing).empty());
     assert(!backing[28].top&&backing[28].walk&&!backing[0].top);
     assert(backingCells(8,7,std::vector<BackingCell>(56)).empty());
+    // Depth samples from the original perimeter, not the default padding.
+    assert(backgroundDepth({80,80,80,35,-85})==80);
+    assert(backgroundDepth({},42)==42);
+    // Two black blocked faces at different elevations require an opaque wall.
+    assert(backingGap(true,true,false,false,true,false,-85,-85,80,80));
+    assert(!backingGap(true,true,false,false,true,false,80,80,80,80));
+    assert(!backingGap(true,true,true,false,true,false,-85,-85,80,80));
+    assert(!backingGap(true,true,false,false,false,false,-85,-85,80,80));
+    assert(!backingGap(true,false,false,false,true,false,-85,-85,80,80));
+    assert(!backingGap(true,true,false,false,true,true,-85,-85,80,80));
     // Two regions separated by a blocked cell on a safe seam.
     std::vector<int> owner(6*5,-1);owner[7]=0;owner[9]=1;
     auto path=connection(6,5,owner,{7},[](int i){return i==8;},[](int,int){return true;});

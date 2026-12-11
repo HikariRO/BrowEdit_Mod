@@ -1,4 +1,4 @@
-"""v3.686 restore painted black backing without changing GAT or geometry."""
+"""v3.687 restore the depth and close new black backing seams."""
 from pathlib import Path
 p=Path("source/browedit/BrowEdit.cpp")
 raw=p.read_bytes()
@@ -122,20 +122,29 @@ replace('std::to_string(progressive.best)+"%.");',
 			std::to_string(surfaceRejected)+".");""")
 # Restore BLACK.BMP backing only for source maps that had a completely
 # tiled top surface and significant black texture coverage. Apply after
-# candidate repair, before final validation; do not modify any heights,
-# walls, GAT types or source data.
+# candidate repair, before final validation. Only new blocked backing cells
+# may receive heights; close missing black-to-black wall faces at new joins.
+# Never modify GAT, existing heights, existing wall faces or source data.
 replace("const auto finalReport = hro_validation::validate(remade);",
         """int backingTile=-1;
 	std::size_t sourceTiled=0,sourceBlack=0;
+	std::vector<float> sourceBackingHeights;
 	for(int y=0;y<sourceGnd->height;++y)for(int x=0;x<sourceGnd->width;++x) {
 		const int i=sourceGnd->cubes[x][y]->tileUp;
 		if(!hro_validation::validTile(sourceGnd,i))continue;
 		const auto t=sourceGnd->tiles[i]->textureIndex;
 		if(t<0||std::size_t(t)>=sourceGnd->textures.size()||!sourceGnd->textures[t])continue;
 		++sourceTiled;
-		if(hro_terrain::blackTexture(sourceGnd->textures[t]->file))++sourceBlack;
+		if(hro_terrain::blackTexture(sourceGnd->textures[t]->file)) {
+			++sourceBlack;
+			if(x==0||y==0||x+1==sourceGnd->width||y+1==sourceGnd->height) {
+				auto c=sourceGnd->cubes[x][y];
+				for(int k=0;k<4;++k)if(std::isfinite(c->heights[k]))sourceBackingHeights.push_back(c->heights[k]);
+			}
+		}
 	}
-	std::size_t restoredBacking=0;
+	std::size_t restoredBacking=0,blackSeamsClosed=0;
+	const float backingDepth=hro_terrain::backgroundDepth(sourceBackingHeights);
 	if(hro_terrain::paintedBackground(std::size_t(sourceGnd->width)*sourceGnd->height,sourceTiled,sourceBlack)) {
 		// Choose a valid black top face already present in the cloned map,
 		// rather than assuming texture or lightmap indices are identical.
@@ -155,9 +164,58 @@ replace("const auto finalReport = hro_validation::validate(remade);",
 				for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx)
 					b.walk|=hro_validation::walkable(gat->cubes[x*2+dx][y*2+dy]->gatType);
 			}
-			for(int i:hro_terrain::backingCells(gnd->width,gnd->height,backing)) {
-				gnd->cubes[i%gnd->width][i/gnd->width]->tileUp=backingTile;
+			const int gw=gnd->width,gh=gnd->height;
+			std::vector<unsigned char> filled(backing.size(),0);
+			for(int i:hro_terrain::backingCells(gw,gh,backing)) {
+				auto c=gnd->cubes[i%gw][i/gw];
+				c->tileUp=backingTile;
+				// Do not change heights of a cell already carrying a wall.
+				// Its existing geometry may be supporting an original model.
+				if(!backing[i].wall&&!sourceBackingHeights.empty())
+					for(int k=0;k<4;++k)c->heights[k]=backingDepth;
+				filled[i]=1;
 				++restoredBacking;
+			}
+			auto blackTop=[&](int x,int y) {
+				const int t=gnd->cubes[x][y]->tileUp;
+				if(!hro_validation::validTile(gnd,t))return false;
+				const int ti=gnd->tiles[t]->textureIndex;
+				return ti>=0&&std::size_t(ti)<gnd->textures.size()&&gnd->textures[ti]&&
+					hro_terrain::blackTexture(gnd->textures[ti]->file);
+			};
+			// Close exposed black-only vertical faces after the permutation.
+			// An existing wall is always kept, including original black walls.
+			for(int y=0;y<gh;++y)for(int x=0;x<gw;++x) {
+				const int i=y*gw+x;
+				auto a=gnd->cubes[x][y];
+				if(x+1<gw) {
+					const int j=i+1;
+					auto b=gnd->cubes[x+1][y];
+					bool changed=filled[i]||filled[j];
+					if((x+1)%blockSize==0) {
+						const int l=best[(y/blockSize)*columns+x/blockSize];
+						const int r=best[(y/blockSize)*columns+(x+1)/blockSize];
+						changed=changed||r!=l+1||r/columns!=l/columns;
+					}
+					if(hro_terrain::backingGap(blackTop(x,y),blackTop(x+1,y),backing[i].walk,backing[j].walk,
+						changed,a->tileSide!=-1,a->h2,a->h4,b->h1,b->h3)) {
+						a->tileSide=backingTile;++blackSeamsClosed;
+					}
+				}
+				if(y+1<gh) {
+					const int j=i+gw;
+					auto b=gnd->cubes[x][y+1];
+					bool changed=filled[i]||filled[j];
+					if((y+1)%blockSize==0) {
+						const int t=best[(y/blockSize)*columns+x/blockSize];
+						const int d=best[((y+1)/blockSize)*columns+x/blockSize];
+						changed=changed||d!=t+columns;
+					}
+					if(hro_terrain::backingGap(blackTop(x,y),blackTop(x,y+1),backing[i].walk,backing[j].walk,
+						changed,a->tileFront!=-1,a->h3,a->h4,b->h1,b->h2)) {
+						a->tileFront=backingTile;++blackSeamsClosed;
+					}
+				}
 			}
 		}
 	}
@@ -172,6 +230,7 @@ replace("\n\treturn true;\n}", """
 		(i18n::spanish?", diferencia real: ":", actual difference: ")+
 		std::to_string(hro_remake::novelty(best,terrainWeights,columns))+"%."+
 		(i18n::spanish?" Fondo negro restaurado: ":" Black backing restored: ")+std::to_string(restoredBacking)+"."+
+		(i18n::spanish?" Uniones negras cerradas: ":" Black seams closed: ")+std::to_string(blackSeamsClosed)+"."+
 
 		(hro_remake::novelty(best,terrainWeights,columns)<minimumNovelty?
 			(i18n::spanish?" Modo conservador.":" Conservative mode."):"");

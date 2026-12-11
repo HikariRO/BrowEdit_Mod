@@ -107,7 +107,7 @@ jobs:
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 686'
+        run: Set-Content -Path Version.h -Value '#define VERSION 687'
 
       - name: Build
         working-directory: source
@@ -123,7 +123,7 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.686`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.687`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
@@ -131,14 +131,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HikariRO-BrowEdit-Mod-v3.686
+          name: HikariRO-BrowEdit-Mod-v3.687
           path: dist
 
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.686.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.686-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.687.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.687-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -161,11 +161,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.686"
-          $archive = "HikariRO-BrowEdit-Mod-v3.686.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.686-update.zip"
+          $tag = "v3.687"
+          $archive = "HikariRO-BrowEdit-Mod-v3.687.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.687-update.zip"
           $notes = @"
-          HikariRO BrowEdit Mod v3.686
+          HikariRO BrowEdit Mod v3.687
 
           El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe.
           Para actualizar una instalacion existente, usar el ZIP update y extraerlo en la carpeta padre.
@@ -174,5 +174,5 @@ jobs:
           if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
             gh release upload $tag $archive "$archive.sha256" $update "$update.sha256" --clobber --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.686" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
+            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.687" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
           }

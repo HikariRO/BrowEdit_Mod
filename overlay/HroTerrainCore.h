@@ -46,6 +46,23 @@ inline std::vector<int> backingCells(int w,int h,const std::vector<BackingCell>&
     }
     return result;
 }
+// The original perimeter supplies the depth of newly painted backing.
+// Ignore invalid samples and prefer the median over extreme elevations.
+inline float backgroundDepth(std::vector<float> heights,float fallback=0.0f) {
+    heights.erase(std::remove_if(heights.begin(),heights.end(),[](float h){return !std::isfinite(h);}),heights.end());
+    if(heights.empty())return fallback;
+    auto mid=heights.begin()+heights.size()/2;
+    std::nth_element(heights.begin(),mid,heights.end());
+    return *mid;
+}
+// Black backing can have multiple heights. Close an exposed vertical seam
+// only between two blocked black faces, at a new join or restored cell,
+// and only when no wall is already present. Leave the playable terrain alone.
+inline bool backingGap(bool blackA,bool blackB,bool walkA,bool walkB,
+    bool changed,bool hasWall,float a,float b,float c,float d) {
+    return blackA&&blackB&&!walkA&&!walkB&&changed&&!hasWall&&
+        seamWall(true,true,a,b,c,d);
+}
 inline int rankConnectivity(std::size_t largest,std::size_t original) {
     return original?int((std::min)(100ULL,largest*100ULL/original)):0;
 }
