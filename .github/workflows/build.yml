@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validation-test:
@@ -50,7 +50,15 @@ jobs:
 
       - name: Clone BrowEdit3 v3.639
         shell: pwsh
-        run: git clone --branch v3.639 --depth 1 https://github.com/Borf/BrowEdit3.git source
+        run: |
+          git clone --branch v3.639 --depth 1 https://github.com/Borf/BrowEdit3.git source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C source rev-parse HEAD).Trim() -ne "003370cfbdb712662bba7948c54e95d26c19d4a9") {
+            throw "Unexpected BrowEdit upstream revision"
+          }
+          if ((git -C source hash-object lib/bugtrap/BugTrap-x64.dll).Trim() -ne "068304f17e5db6e0e7691ae1c906cbe9294f5452") {
+            throw "Unexpected upstream BugTrap DLL"
+          }
 
       - name: Decode and apply HikariRO patch
         shell: pwsh
@@ -199,11 +207,6 @@ jobs:
           New-Item -ItemType Directory -Force update/HRO_BrowEdit/docs | Out-Null
           Copy-Item "$root/docs/libwebp-LICENSE.txt","$root/docs/libwebp-PATENTS.txt" update/HRO_BrowEdit/docs/
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HikariRO-BrowEdit-Mod-v3.692
-          path: dist
-
       - name: Create verified release package
         shell: pwsh
         run: |
@@ -228,23 +231,69 @@ jobs:
             "$hash  $file" | Set-Content "$file.sha256" -Encoding ascii
           }
 
-      - name: Publish GitHub Release
-        shell: pwsh
+      - name: Upload release candidates for security review
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: |
+            HikariRO-BrowEdit-Mod-v3.692.zip
+            HikariRO-BrowEdit-Mod-v3.692-update.zip
+            HikariRO-BrowEdit-Mod-v3.692.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.692-update.zip.sha256
+          if-no-files-found: error
+
+  security-scan:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+          path: candidate
+      - name: Verify and scan the exact release packages
+        run: bash .github/scripts/scan-release.sh candidate reports
+      - name: Preserve security report even if the scan fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-report
+          path: reports
+          if-no-files-found: error
+      - name: Pass scanned package bytes to publisher
+        uses: actions/upload-artifact@v4
+        with:
+          name: scanned-release
+          path: candidate
+          if-no-files-found: error
+
+  publish:
+    needs: security-scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scanned-release
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: security-report
+          path: reports
+      - name: Publish only successfully scanned, immutable versions
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          $tag = "v3.692"
-          $archive = "HikariRO-BrowEdit-Mod-v3.692.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.692-update.zip"
-          $notes = @"
-          HikariRO BrowEdit Mod v3.692
-
-          El ZIP completo contiene HRO_BrowEdit/HRO_BrowEdit.exe.
-          Para actualizar una instalacion existente, usar el ZIP update y extraerlo en la carpeta padre.
-          No incluye config.json ni imgui.ini. Se incluyen archivos SHA-256.
-          "@
-          if (gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null) {
-            gh release upload $tag $archive "$archive.sha256" $update "$update.sha256" --clobber --repo $env:GITHUB_REPOSITORY
-          } else {
-            gh release create $tag $archive "$archive.sha256" $update "$update.sha256" --title "HikariRO BrowEdit Mod v3.692" --notes $notes --latest --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
-          }
+          set -euo pipefail
+          tag="v3.692"
+          archive="HikariRO-BrowEdit-Mod-$tag.zip"
+          update="HikariRO-BrowEdit-Mod-$tag-update.zip"
+          (cd candidate && sha256sum --check ../reports/VERIFIED-SHA256.txt)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; preserve the published files. Do not overwrite or reissue a flagged download."
+            exit 0
+          fi
+          gh release create "$tag" "candidate/$archive" "candidate/$archive.sha256" "candidate/$update" "candidate/$update.sha256" reports/SECURITY-SCAN.txt reports/VERIFIED-SHA256.txt reports/FILES-SHA256.txt --title "HikariRO BrowEdit Mod $tag" --notes "ZIP completo y actualizacion para instalaciones existentes. No incluye config.json ni imgui.ini. SHA-256 e informe ClamAV incluidos. Una exploracion sin detecciones no garantiza ausencia de malware ni una aprobacion de Safe Browsing." --latest --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"

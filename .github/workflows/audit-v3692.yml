@@ -1,0 +1,38 @@
+name: Audit exact published v3.692 downloads
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/audit-v3692.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Retrieve published archives without executing them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir published reports
+          gh release download v3.692 --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --pattern '*.zip.sha256' --dir published
+          cd published
+          printf '%s\n' \
+            '48e51f6d5a066cf74ebf237acaedfa1c2fcbd51a89faeb97c54c3526016f3f72  HikariRO-BrowEdit-Mod-v3.692.zip' \
+            '6279d387fe749ceb2502838b49e7a8fc58798069b69217637e5e881cea85cf05  HikariRO-BrowEdit-Mod-v3.692-update.zip' | sha256sum --check
+      - name: Scan exact published packages
+        run: bash .github/scripts/scan-release.sh published reports
+      - name: Preserve audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-v3692
+          path: reports
+          if-no-files-found: warn
