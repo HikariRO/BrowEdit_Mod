@@ -1,5 +1,6 @@
 #pragma once
 #include "HroPlanCore.h"
+#include "HroPlanWebp.h"
 #include "HroMinimapPath.h"
 #include "HroMinimapDialog.h"
 #include <browedit/BrowEdit.h>
@@ -55,13 +56,24 @@ inline void load(State& s){
     in.seekg(0);in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
     if(!in)throw std::runtime_error(tr("Image read failed.","Error de lectura de la imagen."));
     int w=0,h=0,c=0;
-    if(bytes.size()>=12&&std::equal(bytes.begin(),bytes.begin()+4,"RIFF")&&
-        std::equal(bytes.begin()+8,bytes.begin()+12,"WEBP"))
-        throw std::runtime_error(tr("WebP is not supported yet. Convert to PNG, BMP or JPG.",
-            "WebP aun no es compatible. Convierte la imagen a PNG, BMP o JPG."));
+    if(hro_plan_webp::isWebp(bytes)){
+        using hro_plan_webp::Status;
+        hro_plan::Raster raster;
+        const auto status=hro_plan_webp::decode(bytes,raster,w,h);
+        if(status==Status::Dimensions)
+            throw std::runtime_error(std::string(tr("Invalid dimensions (maximum 4096 per side): ",
+                "Dimensiones no admitidas (maximo 4096 por lado): "))+std::to_string(w)+" x "+std::to_string(h));
+        if(status==Status::Animated)
+            throw std::runtime_error(tr("Animated WebP is not supported. Use a static image.",
+                "WebP animado no admitido. Usa una imagen estatica."));
+        if(status!=Status::Ok)
+            throw std::runtime_error(tr("WebP could not be decoded. File may be damaged.",
+                "No se pudo decodificar WebP. El archivo puede estar danado."));
+        s.raster=std::move(raster);s.dirty=true;s.message.clear();return;
+    }
     if(!stbi_info_from_memory(bytes.data(),int(bytes.size()),&w,&h,&c))
-        throw std::runtime_error(tr("Unsupported or damaged image. Use BMP, PNG or JPG.",
-            "Formato no admitido o imagen danada. Usa BMP, PNG o JPG."));
+        throw std::runtime_error(tr("Unsupported or damaged image. Use BMP, PNG, JPG or WebP.",
+            "Formato no admitido o imagen danada. Usa BMP, PNG, JPG o WebP."));
     if(w<1||h<1||w>4096||h>4096)
         throw std::runtime_error(std::string(tr("Invalid dimensions (maximum 4096 per side): ",
             "Dimensiones no admitidas (maximo 4096 por lado): "))+std::to_string(w)+" x "+std::to_string(h));
@@ -160,7 +172,7 @@ inline void draw(BrowEdit* editor){
     ImGui::SameLine();
     if(ImGui::Button(tr("Browse...","Examinar...")))try{
         const auto selected=hro_file_dialog::choose(false,
-            L"Images (BMP, PNG, JPG)\0*.bmp;*.png;*.jpg;*.jpeg\0BMP\0*.bmp\0PNG\0*.png\0JPEG\0*.jpg;*.jpeg\0All files\0*.*\0",
+            L"Images (BMP, PNG, JPG, WebP)\0*.bmp;*.png;*.jpg;*.jpeg;*.webp\0BMP\0*.bmp\0PNG\0*.png\0JPEG\0*.jpg;*.jpeg\0WebP\0*.webp\0All files\0*.*\0",
             i18n::spanish?L"Seleccionar imagen del plano":L"Select plan image");
         if(!selected.empty()){
             const auto utf8=hro_minimap_path::toUtf8(selected);
@@ -171,7 +183,7 @@ inline void draw(BrowEdit* editor){
     }catch(const std::exception& e){s.message=e.what();}
     ImGui::SameLine();
     if(ImGui::Button(tr("Load image","Cargar imagen")))try{load(s);}catch(const std::exception& e){s.message=e.what();}
-    ImGui::TextUnformatted("BMP / PNG / JPG");
+    ImGui::TextUnformatted("BMP / PNG / JPG / WebP");
     ImGui::InputText(tr("Map name","Nombre del mapa"),s.name,sizeof(s.name));
     if(ImGui::Combo(tr("Interpretation","Interpretacion"),&s.mode,tr("Classic minimap (dark floor)\0Light floor / dark walls\0Technical GAT colors\0","Minimapa clasico (suelo oscuro)\0Suelo claro / paredes oscuras\0Colores tecnicos GAT\0")))s.dirty=true;
     if(ImGui::InputInt(tr("GND width","Anchura GND"),&s.w))s.dirty=true;

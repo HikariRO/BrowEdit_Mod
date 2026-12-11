@@ -386,3 +386,8 @@ Archivo > Nuevo desde minimapa funciona sin abrir previamente otro mapa. Carga B
 ## v3.690: selector de archivos de Windows
 
 Nuevo desde minimapa dispone de Examinar con dialogo nativo Unicode y carga automatica tras seleccionar BMP/PNG/JPG. Se mantiene la ruta manual y el boton Cargar imagen; admite rutas copiadas entre comillas. Se separan errores de archivo vacio, tamano, formato, WebP no admitido, lectura y decodificacion. Si la carga falla, se invalida la imagen anterior para no generar accidentalmente otro mapa. Cancelar el dialogo no cambia la seleccion. Los exportadores BMP y plano tecnico tambien disponen de Examinar, con seleccion de destino y confirmacion explicita antes de sobrescribir. Los dialogos no cambian el directorio de trabajo. No se modifica la remodelacion conservadora ni se incorpora un decodificador WebP.
+
+
+## v3.691: importacion directa de WebP
+
+Nuevo desde minimapa admite WebP estatico ademas de BMP, PNG y JPG. Se usa libwebp 1.6.0, fijado al commit 4fa21912338357f89e4fd51cf2368325b59e9bd9, compilado como biblioteca estatica de decodificacion en Windows (/MT). No requiere instalar codecs ni DLL adicionales. Se incluyen LICENSE y PATENTS en ambos paquetes. Se mantienen los limites de 32 MB y 4096 pixeles por lado, se comprueban dimensiones antes de decodificar y las zonas transparentes se tratan como bloqueadas igual que en PNG. WebP animado se rechaza con un mensaje claro. Prueba de imagen real lossless con RGBA, orientacion, transparencia y datos invalidos. El cambio no interpreta artisticamente un plano complejo ni altera el algoritmo de remodelacion conservadora.
