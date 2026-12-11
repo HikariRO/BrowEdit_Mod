@@ -18,7 +18,10 @@
 namespace hro_plan_ui {
 inline const char* tr(const char* en,const char* es){return i18n::spanish?es:en;}
 struct State {
-    bool pending=false,dirty=false;
+    bool pending=false,dirty=false,architecture=false;
+    int seed=12345,rooms=3,passage=3,role=0,brush=3;
+    std::vector<hro_plan::Sample> samples=hro_plan::snowSamples();
+    hro_minimap::Grid reference;
     char path[2048]{},name[64]="hro_new_map",filter[128]{};
     int w=150,h=150,mode=0,threshold=90,wallHeight=40;
     hro_plan::Raster raster;
@@ -28,18 +31,50 @@ struct State {
     std::string floorTex,wallTex,message;
 };
 inline State& state(){static State s;return s;}
-inline void open(BrowEdit* editor){
-    auto& s=state();s=State{};s.pending=true;
+inline void open(BrowEdit* editor,bool architecture=false){
+    auto& s=state();s=State{};s.pending=true;s.architecture=architecture;s.dirty=architecture;
+    if(architecture)hro_minimap_path::copyInput(s.name,"hro_new_dungeon");
     if(editor->activeMapView){
-        auto g=editor->activeMapView->map->rootNode->getComponent<Gnd>();
-        if(g)for(auto t:g->textures)if(t){
-            auto f=t->file;
-            auto slash=f.find_last_of("/\\");
-            auto leaf=f.substr(slash==std::string::npos?0:slash+1);
-            std::transform(leaf.begin(),leaf.end(),leaf.begin(),[](char c){return c>='A'&&c<='Z'?char(c+32):c;});
-            if(leaf!="black.bmp"&&!f.empty()){s.floorTex=s.wallTex=f;break;}
+        auto map=editor->activeMapView->map;
+        auto g=map->rootNode->getComponent<Gnd>();
+        auto gat=map->rootNode->getComponent<Gat>();
+        if(gat&&gat->width>=2&&gat->height>=2&&gat->width<=4096&&gat->height<=4096){
+            s.reference={gat->width,gat->height,std::vector<hro_minimap::Byte>(std::size_t(gat->width)*gat->height,1)};
+            for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x)
+                if(gat->cubes[x][y])s.reference.types[std::size_t(y)*gat->width+x]=hro_minimap::Byte(gat->cubes[x][y]->gatType);
+        }
+        if(g){
+            if(architecture){s.w=g->width;s.h=g->height;}
+            std::vector<int> floors(g->textures.size(),0),walls(floors);
+            auto add=[&](int tile,std::vector<int>& weights){
+                if(tile<0||std::size_t(tile)>=g->tiles.size()||!g->tiles[tile])return;
+                int t=g->tiles[tile]->textureIndex;if(t<0||std::size_t(t)>=g->textures.size()||!g->textures[t])return;
+                auto f=g->textures[t]->file;
+                auto slash=f.find_last_of("/\\");
+                auto leaf=f.substr(slash==std::string::npos?0:slash+1);
+                std::transform(leaf.begin(),leaf.end(),leaf.begin(),[](char c){return c>='A'&&c<='Z'?char(c+32):c;});
+                if(!f.empty()&&leaf!="black.bmp")++weights[t];
+            };
+            for(int y=0;y<g->height;++y)for(int x=0;x<g->width;++x){
+                auto c=g->cubes[x][y];if(!c)continue;
+                if(hro_minimap::valid(s.reference)&&hro_plan::floor(s.reference,x,y))add(c->tileUp,floors);
+                add(c->tileSide,walls);add(c->tileFront,walls);
+            }
+            auto pick=[&](const std::vector<int>& v){
+                auto i=std::max_element(v.begin(),v.end());
+                return i!=v.end()&&*i>0?g->textures[std::size_t(i-v.begin())]->file:std::string{};
+            };
+            s.floorTex=pick(floors);s.wallTex=pick(walls);
+            if(s.wallTex.empty())s.wallTex=s.floorTex;
         }
     }
+}
+inline void acceptRaster(State& s,hro_plan::Raster raster){
+    s.raster=std::move(raster);s.dirty=true;s.message.clear();
+    // Suggest light-floor interpretation for predominantly bright artwork.
+    // Technical and illustrated modes remain explicit user choices.
+    s.mode=hro_plan::brightRaster(s.raster)?1:0;
+    s.threshold=s.mode==1?150:90;
 }
 inline void load(State& s){
     // Never leave a previous valid raster available after a failed reload.
@@ -69,7 +104,7 @@ inline void load(State& s){
         if(status!=Status::Ok)
             throw std::runtime_error(tr("WebP could not be decoded. File may be damaged.",
                 "No se pudo decodificar WebP. El archivo puede estar danado."));
-        s.raster=std::move(raster);s.dirty=true;s.message.clear();return;
+        acceptRaster(s,std::move(raster));return;
     }
     if(!stbi_info_from_memory(bytes.data(),int(bytes.size()),&w,&h,&c))
         throw std::runtime_error(tr("Unsupported or damaged image. Use BMP, PNG, JPG or WebP.",
@@ -85,11 +120,14 @@ inline void load(State& s){
         auto p=pixels.get()+i*4;
         raster.pixels[i]=p[3]<128?hro_minimap::RGB{255,0,255}:hro_minimap::RGB{p[0],p[1],p[2]};
     }
-    s.raster=std::move(raster);s.dirty=true;s.message.clear();
+    acceptRaster(s,std::move(raster));
 }
 inline void rebuild(State& s){
-    s.w=(std::max)(4,(std::min)(512,s.w));s.h=(std::max)(4,(std::min)(512,s.h));
-    s.plan=hro_plan::convert(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold);
+    const int minSize=s.architecture?32:4;
+    s.w=(std::max)(minSize,(std::min)(512,s.w));s.h=(std::max)(minSize,(std::min)(512,s.h));
+    if(s.architecture)s.plan=hro_plan::dungeon(s.w,s.h,unsigned(s.seed),s.rooms,s.passage);
+    else if(s.mode==3)s.plan=hro_plan::illustrated(s.raster,s.w,s.h,s.samples);
+    else s.plan=hro_plan::convert(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold);
     s.stats=hro_plan::scan(s.plan.gat);s.dirty=false;
 }
 inline void loadTextures(State& s){
@@ -131,6 +169,9 @@ inline void create(BrowEdit* editor,State& s){
     std::string name=s.name;
     if(name.empty()||name.size()>24||name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
         throw std::runtime_error(tr("Use 1-24 letters, numbers or underscores.","Usa 1-24 letras, numeros o guiones bajos."));
+    s.stats=hro_plan::scan(s.plan.gat);
+    if(s.architecture&&hro_minimap::valid(s.reference)&&hro_plan::layoutDifference(s.reference,s.plan.gat)<35)
+        throw std::runtime_error(tr("Layout too similar; change seed.","Distribucion demasiado similar; cambia la semilla."));
     if(s.stats.regions!=1||s.plan.unknown)throw std::runtime_error(tr("The plan must have one connected region and no unknown colors.","El plano debe tener una region conectada y ningun color desconocido."));
     if(s.floorTex.empty()||s.wallTex.empty()||!util::FileIO::exists("data\\texture\\"+s.floorTex)||!util::FileIO::exists("data\\texture\\"+s.wallTex))
         throw std::runtime_error(tr("Select two available game textures.","Selecciona dos texturas disponibles del juego."));
@@ -165,6 +206,13 @@ inline void draw(BrowEdit* editor){
     auto& s=state();const char* id=tr("New map from minimap###HroPlan","Nuevo desde minimapa###HroPlan");
     if(s.pending){ImGui::OpenPopup(id);s.pending=false;}
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
+    if(s.architecture){
+        ImGui::TextWrapped("%s",tr("New rooms and passages, not a reconstruction. Uses selected game textures; no source models are copied.",
+            "Nuevas salas y pasillos, no una copia. Usa las texturas seleccionadas; no copia modelos."));
+        if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
+        if(ImGui::SliderInt(tr("Room grid","Rejilla de salas"),&s.rooms,2,5))s.dirty=true;
+        if(ImGui::SliderInt(tr("Passage width GND","Anchura pasillos GND"),&s.passage,1,4))s.dirty=true;
+    }else{
     ImGui::SetNextItemWidth(340);
     if(ImGui::InputText("##HroPlanImagePath",s.path,sizeof(s.path))){
         s.raster={};s.plan={};s.stats={};s.dirty=false;s.message.clear();
@@ -184,26 +232,96 @@ inline void draw(BrowEdit* editor){
     ImGui::SameLine();
     if(ImGui::Button(tr("Load image","Cargar imagen")))try{load(s);}catch(const std::exception& e){s.message=e.what();}
     ImGui::TextUnformatted("BMP / PNG / JPG / WebP");
+    if(ImGui::Combo(tr("Interpretation","Interpretacion"),&s.mode,tr("Classic minimap (dark floor)\0Light floor / dark walls\0Technical GAT colors\0Illustrated (color samples)\0","Minimapa clasico (suelo oscuro)\0Suelo claro / paredes oscuras\0Colores tecnicos GAT\0Ilustrado (muestras de color)\0")))s.dirty=true;
+    }
     ImGui::InputText(tr("Map name","Nombre del mapa"),s.name,sizeof(s.name));
-    if(ImGui::Combo(tr("Interpretation","Interpretacion"),&s.mode,tr("Classic minimap (dark floor)\0Light floor / dark walls\0Technical GAT colors\0","Minimapa clasico (suelo oscuro)\0Suelo claro / paredes oscuras\0Colores tecnicos GAT\0")))s.dirty=true;
     if(ImGui::InputInt(tr("GND width","Anchura GND"),&s.w))s.dirty=true;
     if(ImGui::InputInt(tr("GND height","Altura GND"),&s.h))s.dirty=true;
-    if(s.mode!=2&&ImGui::SliderInt(tr("Threshold","Umbral"),&s.threshold,1,254))s.dirty=true;
-    if(hro_plan::valid(s.raster)){
-        if(ImGui::Button(tr("Use native GAT size","Usar tamano GAT nativo"))){s.w=(s.raster.w+1)/2;s.h=(s.raster.h+1)/2;s.dirty=true;}
+    if(!s.architecture&&s.mode<2&&ImGui::SliderInt(tr("Threshold","Umbral"),&s.threshold,1,254))s.dirty=true;
+    if(!s.architecture&&s.mode==3){
+        if(ImGui::Button(tr("Snow preset","Paleta nieve (aprox.)"))){s.samples=hro_plan::snowSamples();s.dirty=true;}
+        ImGui::SameLine();
+        if(ImGui::Button(tr("Undo sample","Quitar ultima muestra"))&&s.samples.size()>1){s.samples.pop_back();s.dirty=true;}
+        ImGui::Text("%s: %d",tr("Color samples","Muestras de color"),int(s.samples.size()));
+    }
+    if(s.architecture||hro_plan::valid(s.raster)){
+        if(!s.architecture&&ImGui::Button(tr("Use native GAT size","Usar tamano GAT nativo"))){s.w=(s.raster.w+1)/2;s.h=(s.raster.h+1)/2;s.dirty=true;}
         if(s.dirty)rebuild(s);
-        ImGui::Text("%s: %d x %d | GAT: %d x %d",tr("Image","Imagen"),s.raster.w,s.raster.h,s.plan.gat.w,s.plan.gat.h);
-        const auto& g=s.plan.gat;
-        float scale=240.0f/(std::max)(g.w,g.h);
-        ImVec2 origin=ImGui::GetCursorScreenPos();auto dl=ImGui::GetWindowDrawList();
-        const int pw=(std::min)(120,g.w),ph=(std::min)(120,g.h);
-        const float dx=g.w*scale/pw,dy=g.h*scale/ph;
-        for(int y=0;y<ph;++y)for(int x=0;x<pw;++x){
-            int gx=x*g.w/pw,gy=g.h-1-y*g.h/ph;
-            bool f=hro_minimap::playable(g,gx,gy);
-            dl->AddRectFilled(ImVec2(origin.x+x*dx,origin.y+y*dy),ImVec2(origin.x+(x+1)*dx,origin.y+(y+1)*dy),f?IM_COL32(224,205,158,255):IM_COL32(30,30,35,255));
+        if(!s.architecture)ImGui::Text("%s: %d x %d",tr("Image","Imagen"),s.raster.w,s.raster.h);
+        ImGui::Text("GAT: %d x %d",s.plan.gat.w,s.plan.gat.h);
+        if(!s.architecture&&s.mode==3)
+            ImGui::TextWrapped("%s",tr("Pick a role, then click the original to add a color sample. Colors can be ambiguous.",
+                "Elige un tipo y pulsa la imagen original para tomar una muestra. Los colores pueden ser ambiguos."));
+        if(!s.architecture&&s.mode!=2){
+            ImGui::Combo(tr("Paint / sample role","Tipo de pincel / muestra"),&s.role,tr("Floor\0Cliff\0Water\0Tree\0Building\0Stairs\0","Suelo\0Acantilado\0Agua\0Arbol\0Edificio\0Escalera\0"));
+            ImGui::SliderInt(tr("Brush radius GAT","Radio pincel GAT"),&s.brush,1,12);
         }
-        ImGui::Dummy(ImVec2(g.w*scale,g.h*scale));
+        auto roleColor=[](int r){
+            switch(r){case hro_plan::Ground:return IM_COL32(229,233,236,255);
+                case hro_plan::Water:return IM_COL32(81,155,192,255);
+                case hro_plan::Tree:return IM_COL32(67,122,78,255);
+                case hro_plan::Building:return IM_COL32(115,120,139,255);
+                case hro_plan::Stairs:return IM_COL32(216,189,125,255);
+                default:return IM_COL32(63,49,47,255);}
+        };
+        if(!s.architecture){
+            ImGui::BeginGroup();
+            ImGui::TextUnformatted(tr("Original","Original"));
+            const auto& r=s.raster;
+            const float scale=260.0f/(std::max)(r.w,r.h);
+            const float ww=r.w*scale,hh=r.h*scale;
+            ImVec2 origin=ImGui::GetCursorScreenPos();auto dl=ImGui::GetWindowDrawList();
+            const int pw=(std::min)(84,r.w),ph=(std::min)(84,r.h);
+            for(int y=0;y<ph;++y)for(int x=0;x<pw;++x){
+                auto c=r.pixels[std::size_t(y*r.h/ph)*r.w+x*r.w/pw];
+                dl->AddRectFilled(ImVec2(origin.x+x*ww/pw,origin.y+y*hh/ph),ImVec2(origin.x+(x+1)*ww/pw,origin.y+(y+1)*hh/ph),IM_COL32(c[0],c[1],c[2],255));
+            }
+            ImGui::InvisibleButton("##originalPlan",ImVec2(ww,hh));
+            if(s.mode==3&&ImGui::IsItemClicked()&&s.samples.size()<64){
+                auto pos=ImGui::GetMousePos();
+                int x=(std::min)(r.w-1,(std::max)(0,int((pos.x-origin.x)/scale)));
+                int y=(std::min)(r.h-1,(std::max)(0,int((pos.y-origin.y)/scale)));
+                s.samples.push_back({r.pixels[std::size_t(y)*r.w+x],s.role});rebuild(s);
+            }
+            ImGui::EndGroup();ImGui::SameLine();
+        }
+        ImGui::BeginGroup();ImGui::TextUnformatted(tr("Interpreted plan","Plano interpretado"));
+        auto& g=s.plan.gat;
+        float scale=260.0f/(std::max)(g.w,g.h);
+        ImVec2 origin=ImGui::GetCursorScreenPos();auto dl=ImGui::GetWindowDrawList();
+        const int pw=(std::min)(160,g.w),ph=(std::min)(160,g.h);
+        const float dx=g.w*scale/pw,dy=g.h*scale/ph;
+        for(int y=0;y<ph;++y){
+            auto color=[&](int x){
+                int gx=x*g.w/pw,gy=g.h-1-y*g.h/ph;
+                return s.plan.roles.size()==g.types.size()?roleColor(s.plan.roles[std::size_t(gy)*g.w+gx]):
+                    (hro_minimap::playable(g,gx,gy)?IM_COL32(224,205,158,255):IM_COL32(30,30,35,255));
+            };
+            // Merge identical horizontal pixels to avoid excessive ImGui vertices.
+            for(int x=0;x<pw;){
+                auto c=color(x);int end=x+1;while(end<pw&&color(end)==c)++end;
+                dl->AddRectFilled(ImVec2(origin.x+x*dx,origin.y+y*dy),ImVec2(origin.x+end*dx,origin.y+(y+1)*dy),c);x=end;
+            }
+        }
+        ImGui::InvisibleButton("##interpretedPlan",ImVec2(g.w*scale,g.h*scale));
+        if(!s.architecture&&s.mode!=2&&ImGui::IsItemActive()&&ImGui::IsMouseDown(0)&&ImGui::IsItemHovered()){
+            auto pos=ImGui::GetMousePos();
+            hro_plan::paint(s.plan,int((pos.x-origin.x)/scale),g.h-1-int((pos.y-origin.y)/scale),s.brush,s.role);
+            s.stats=hro_plan::scan(g);
+        }
+        ImGui::EndGroup();
+        if(!s.architecture&&s.mode!=2){
+            if(ImGui::Button(tr("Remove regions <= 16 cells","Eliminar regiones de hasta 16 celdas"))){
+                int removed=hro_plan::removeSmallRegions(s.plan,16);s.stats=hro_plan::scan(g);
+                s.message=std::string(tr("Removed isolated cells: ","Celdas aisladas eliminadas: "))+std::to_string(removed);
+            }
+            ImGui::SameLine();
+            if(ImGui::Button(tr("Reset interpretation","Restablecer interpretacion")))rebuild(s);
+            ImGui::TextWrapped("%s",tr("Paint on the interpreted plan. Changing image, samples or dimensions resets manual edits.",
+                "Pinta sobre el plano interpretado. Cambiar imagen, muestras o dimensiones restablece las correcciones manuales."));
+        }
+        if(s.architecture&&hro_minimap::valid(s.reference))
+            ImGui::Text("%s: %d%%",tr("Layout difference vs reference","Diferencia de distribucion respecto a referencia"),hro_plan::layoutDifference(s.reference,g));
         ImGui::Text("%s: %d | %s: %d | %s: %d",tr("Walkable","Transitables"),s.stats.cells,tr("Regions","Regiones"),s.stats.regions,tr("Unknown","Desconocidos"),s.plan.unknown);
     }
     ImGui::SliderInt(tr("Wall height","Altura pared"),&s.wallHeight,10,100);
@@ -213,7 +331,7 @@ inline void draw(BrowEdit* editor){
     textureCombo(s,tr("Wall texture","Textura pared"),s.wallTex);
     if(ImGui::Button(tr("Create new map","Crear mapa nuevo"))){
         try{
-            if(!hro_plan::valid(s.raster))throw std::runtime_error("Load an image first / Carga una imagen primero.");
+            if(!hro_minimap::valid(s.plan.gat))throw std::runtime_error("Load an image first / Carga una imagen primero.");
             create(editor,s);ImGui::CloseCurrentPopup();
         }catch(const std::exception& e){s.message=e.what();}
     }
