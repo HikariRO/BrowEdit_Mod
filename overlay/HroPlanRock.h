@@ -20,7 +20,13 @@ struct Banks {
             float t=float((std::min)(width,d[k]))/float(width);
             // Rock ramps rise outside the walkable floor; all vertices
             // incident to walkable cells have zero additional rise.
-            z[k]-=rise*t*t*(3-2*t);
+            const float xx=float(x+(k%2)),yy=float(y+(k/2));
+            const float phase=float(seed%997)*0.006302f;
+            // Continuous detail at the shared vertex. Fade it to zero
+            // at both ends of the bank; never perturb the walkable edge.
+            float detail=0.16f*rise*t*(1-t)*4*
+                (0.65f*std::sin(xx*0.71f+yy*0.43f+phase)+0.35f*std::sin(xx*1.29f-yy*0.92f+phase));
+            z[k]-=rise*t*t*(3-2*t)+detail;
         }
         return z;
     }

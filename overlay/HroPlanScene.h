@@ -1,6 +1,7 @@
 #pragma once
 #include "HroPlanAmbientCore.h"
 #include "HroPlanRelief.h"
+#include "HroPlanStyle.h"
 #include <browedit/components/RsmRenderer.h>
 #include <browedit/components/BillboardRenderer.h>
 #include <map>
@@ -11,9 +12,17 @@ struct ModelSample {
     int radius;
     float bottomOffset;
 };
+struct LinearSample {
+    nlohmann::json components;
+    std::string name,objectName;
+    float length,width,offsetX,offsetZ,bottomOffset;
+    bool alongX;
+};
 struct LightSample {std::array<float,3> color;float range,strength;};
 struct Reference {
     std::vector<ModelSample> models;
+    std::vector<LinearSample> linear;
+    int suggestedLinear=-1;
     std::vector<LightSample> lights;
     std::array<float,3> color{0.85f,0.78f,0.68f};
     float ambient=0.4f;
@@ -23,6 +32,7 @@ inline Reference capture(Map* map){
     Reference r;
     auto g=map->rootNode->getComponent<Gnd>();
     auto rsw=map->rootNode->getComponent<Rsw>();
+    auto gat=map->rootNode->getComponent<Gat>();
     if(!g||!rsw)return r;
     if(std::isfinite(rsw->light.lightmapAmbient))
         r.ambient=hro_ambient::clamp(rsw->light.lightmapAmbient,0.2f,0.65f);
@@ -55,9 +65,39 @@ inline Reference capture(Map* map){
             !rsm->rootMesh||rsm->rootMesh->isAnimated||r.models.size()>=2048||
             !finite(m->aabb.min)||!finite(m->aabb.max)||!finite(o->scale)||!finite(o->rotation))return;
         auto lo=m->aabb.min,hi=m->aabb.max,dim=hi-lo;
+        float ax=5*g->width+o->position.x,az=5*g->height+10-o->position.z;
+        // A separate library for low, elongated static pieces. Use measured
+        // world bounds and require the complete source footprint to be floor.
+        // Never infer that a tall bridge or a blocking beam is a rail.
+        float length=(std::max)(dim.x,dim.z),width=(std::min)(dim.x,dim.z);
+        if(gat&&r.linear.size()<128&&width>=1&&width<=20&&length>=12&&length<=100&&
+            length>=width*1.6f&&dim.y>=0.1f&&dim.y<=4&&
+            std::abs(o->rotation.x)<0.1f&&std::abs(o->rotation.z)<0.1f&&
+            std::abs(o->rotation.y-90*std::round(o->rotation.y/90))<0.1f){
+            float cx=(lo.x+hi.x)*0.5f,cz=(lo.z+hi.z)*0.5f;
+            float cy=10*g->height+10-cz;
+            auto bounds=hro_style::footprint(cx,cy,dim.x/2,dim.z/2);
+            bool valid=bounds.x0>=0&&bounds.y0>=0&&bounds.x1<gat->width-1&&bounds.y1<gat->height-1;
+            for(int y=bounds.y0;valid&&y<=bounds.y1;++y)for(int x=bounds.x0;x<=bounds.x1;++x){
+                auto c=gat->cubes[x][y];
+                if(!c||c->gatType!=0){valid=false;break;}
+                float height=-(c->h1+c->h2+c->h3+c->h4)/4;
+                if(std::abs(height-lo.y)>4){valid=false;break;}
+            }
+            bool duplicate=false;for(auto& sample:r.linear)
+                if(sample.name==m->fileName&&sample.alongX==(dim.x>=dim.z)){duplicate=true;break;}
+            if(valid&&!duplicate){
+                nlohmann::json object=*o,model=*m;
+                object["type"]="rswobject";model["type"]="rswmodel";
+                model["gatCollision"]=false;
+                model["gatType"]=-1;
+                r.linear.push_back({nlohmann::json::array({object,model}),m->fileName,m->objectName,
+                    length,width,cx-ax,cz-az,lo.y+o->position.y,dim.x>=dim.z});
+                if(r.suggestedLinear<0&&hro_style::trackName(m->fileName))r.suggestedLinear=int(r.linear.size())-1;
+            }
+        }
         if(dim.x<0.5f||dim.z<0.5f||dim.y<0.5f||dim.x>25||dim.z>25||dim.y>45||
             (std::max)(dim.x,dim.z)>4*(std::min)(dim.x,dim.z))return;
-        float ax=5*g->width+o->position.x,az=5*g->height+10-o->position.z;
         int gx=int(std::floor(ax/10)),gy=int(std::floor((10*g->height+10-az)/10));
         if(gx<0||gy<0||gx>=g->width||gy>=g->height)return;
         auto c=g->cubes[gx][gy];if(!c||c->tileUp<0)return;
@@ -78,7 +118,7 @@ struct Result {int models=0,lights=0,blocked=0,lightmaps=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness=1.0f,
-        const std::vector<unsigned char>& rockMask={}){
+        const std::vector<unsigned char>& rockMask={},int linearSample=-1){
     Result result;auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
     auto collision=layout;const int w=g->width,h=g->height;
     std::mt19937 rng(seed^0x4af39c21u);
@@ -89,6 +129,48 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     }
     for(int y=0;y<layout.h-1;++y)for(int x=0;x<layout.w-1;++x)
         if(hro_minimap::playable(layout,x,y))positions.push_back(y*layout.w+x);
+    // Generate straight repeated strips before props. Reserve their
+    // footprints from decoration but do not alter GAT: these are low
+    // models which the source GAT explicitly allowed walking across.
+    std::vector<unsigned char> used(layout.types.size(),0);
+    if(linearSample>=0&&linearSample<int(ref.linear.size())&&density>0){
+        const auto& m=ref.linear[linearSample];
+        int strips=0;
+        std::vector<int> candidates=floorCells;
+        for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
+        int desired=(std::min)(10,(std::max)(1,int(floorCells.size())*density/45000));
+        for(auto pos:candidates){
+            if(strips>=desired)break;
+            float x=(pos%w)*10+5.0f,y=(pos/w)*10+5.0f;
+            // Each strip contains 3 or 4 copies, touching measured
+            // bounding boxes. No attempt to rotate or invent junctions.
+            int count=3+int(rng()%2);
+            float hx=m.alongX?m.length*count/2:m.width/2;
+            float hy=m.alongX?m.width/2:m.length*count/2;
+            auto rect=hro_style::footprint(x,y,hx,hy,5);
+            if(!hro_style::clear(layout,rect,used))continue;
+            float lo=1e9f,hi=-1e9f;
+            for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
+                auto c=gat->cubes[xx][yy];
+                lo=(std::min)({lo,c->h1,c->h2,c->h3,c->h4});
+                hi=(std::max)({hi,c->h1,c->h2,c->h3,c->h4});
+            }
+            if(hi-lo>3)continue;
+            hro_style::mark(layout,rect,used);
+            for(int k=0;k<count;++k){
+                float shift=(k-(count-1)*0.5f)*m.length;
+                float px=x+(m.alongX?shift:0),py=y+(m.alongX?0:shift);
+                auto c=g->cubes[int(px/10)][int(py/10)];
+                float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},px/10-std::floor(px/10),py/10-std::floor(py/10));
+                auto data=m.components;
+                data[0]["position"]=glm::vec3(px-5*w-m.offsetX,height+m.bottomOffset,py-5*h+m.offsetZ);
+                auto n=new Node("HRO_linear_"+std::to_string(++result.models),map->rootNode);
+                n->addComponentsFromJson(data);
+                if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
+            }
+            ++strips;
+        }
+    }
     int target=(std::min)(180,int(floorCells.size())*density/1600);
     int budget=int(positions.size()/20); // at most 5% of floor GAT
     if(minCoverage>0){
@@ -110,6 +192,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
                 hi=(std::max)({hi,c->h1,c->h2,c->h3,c->h4});
             }
             if(hi-lo>5)continue;
+            if(!hro_style::fits(layout,x,y,m.radius+1,used))continue;
             int blocked=hro_ambient::reserveSquare(collision,x,y,m.radius,budget);
             if(!blocked)continue;
             pending.push_back({&m,x,y});budget-=blocked;result.blocked+=blocked;
@@ -142,6 +225,8 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         if(int(lamps.size())>=lightTarget)break;
         int x=pos%w,y=pos/w;
         if(!hro_minimap::playable(collision,x*2,y*2)&&!hro_minimap::playable(collision,x*2+1,y*2+1))continue;
+        // Do not place point-light origins in the center of track strips.
+        if(used[std::size_t(y*2)*layout.w+x*2])continue;
         bool separated=true;for(auto l:lamps)if((l.x-x)*(l.x-x)+(l.y-y)*(l.y-y)<36){separated=false;break;}
         if(!separated)continue;
         LightSample sample=ref.lights.empty()?LightSample{ref.color,75,1.2f}:ref.lights[rng()%ref.lights.size()];

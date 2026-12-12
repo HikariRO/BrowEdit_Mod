@@ -14,6 +14,7 @@
 #include "HroPlanScene.h"
 #include "HroPlanRelief.h"
 #include "HroPlanRock.h"
+#include "HroPlanStyle.h"
 #include <browedit/util/FileIO.h>
 #include <browedit/Localization.h>
 #include <stb/stb_image.h>
@@ -27,7 +28,9 @@ struct State {
     int seed=12345,rooms=4,passage=3,role=0,brush=3,novelty=65;
     bool useMaterials=true,hasEnvironment=false,decorate=true,localLights=true;
     int decorationDensity=85,brightness=135,relief=24;
-    bool organic=true,rockBanks=true;
+    bool organic=true,rockBanks=true,mixMaterials=false,linearModels=true;
+    int linearSample=-1;
+    std::string rockTex;
     int bankWidth=4,bankRise=65;
     int referenceVisual=-1;
     std::vector<std::string> rocks;
@@ -56,7 +59,7 @@ inline void open(BrowEdit* editor,bool architecture=false){
     if(editor->activeMapView){
         auto map=editor->activeMapView->map;
         s.referenceName=map->name;
-        if(architecture)s.scene=hro_scene::capture(map);
+        if(architecture){s.scene=hro_scene::capture(map);s.linearSample=s.scene.suggestedLinear;}
         if(auto rsw=map->rootNode->getComponent<Rsw>()){
             s.referenceLight=rsw->light;s.referenceFog=rsw->fog;s.hasEnvironment=true;
         }
@@ -70,6 +73,13 @@ inline void open(BrowEdit* editor,bool architecture=false){
         if(g){
             if(architecture){s.w=g->width;s.h=g->height;}
             std::vector<int> floors(g->textures.size(),0),walls(floors),rocks(floors);
+            std::vector<hro_style::Material> materialStats(g->textures.size());
+            auto texIndex=[&](int tile){
+                if(tile<0||std::size_t(tile)>=g->tiles.size()||!g->tiles[tile])return -1;
+                int t=g->tiles[tile]->textureIndex;
+                if(t<0||std::size_t(t)>=g->textures.size()||!g->textures[t])return -1;
+                return t;
+            };
             auto add=[&](int tile,std::vector<int>& weights){
                 if(tile<0||std::size_t(tile)>=g->tiles.size()||!g->tiles[tile])return;
                 int t=g->tiles[tile]->textureIndex;if(t<0||std::size_t(t)>=g->textures.size()||!g->textures[t])return;
@@ -84,7 +94,20 @@ inline void open(BrowEdit* editor,bool architecture=false){
             for(int y=0;y<g->height;++y)for(int x=0;x<g->width;++x){
                 auto c=g->cubes[x][y];if(!c)continue;
                 if(hro_minimap::valid(s.reference)&&hro_plan::floor(s.reference,x,y))add(c->tileUp,floors);
-                else add(c->tileUp,rocks);
+                else {
+                    add(c->tileUp,rocks);
+                    int t=texIndex(c->tileUp);
+                    if(t>=0&&rocks[t]>0){
+                        auto& m=materialStats[t];++m.blocked;
+                        float slope=(std::max)({std::abs(c->h1-c->h2),std::abs(c->h1-c->h3),
+                            std::abs(c->h2-c->h4),std::abs(c->h3-c->h4)});
+                        if(std::isfinite(slope)&&slope>=5){
+                            ++m.steep;
+                            if(x+1<g->width&&g->cubes[x+1][y]&&texIndex(g->cubes[x+1][y]->tileUp)==t)++m.continuous;
+                            if(y+1<g->height&&g->cubes[x][y+1]&&texIndex(g->cubes[x][y+1]->tileUp)==t)++m.continuous;
+                        }
+                    }
+                }
                 add(c->tileSide,walls);add(c->tileFront,walls);
                 if(c->tileSide>=0&&x+1<g->width&&g->cubes[x+1][y]){
                     float d=std::abs(c->h2-g->cubes[x+1][y]->h1);
@@ -109,6 +132,9 @@ inline void open(BrowEdit* editor,bool architecture=false){
                 }
             };
             palette(floors,s.floors);palette(walls,s.walls);palette(rocks,s.rocks);
+            int rock=hro_style::rockMaterial(materialStats);
+            if(rock>=0)s.rockTex=g->textures[rock]->file;
+            else if(!s.rocks.empty())s.rockTex=s.rocks.front();
             if(architecture){
                 long long visual=0;
                 for(auto n:floors)visual+=n;
@@ -257,7 +283,7 @@ inline void create(BrowEdit* editor,State& s){
     };
     int black=-1;
     if(s.useMaterials){
-        append(s.floors,floorIds);append(s.walls,wallIds);
+        if(!s.architecture||s.mixMaterials){append(s.floors,floorIds);append(s.walls,wallIds);}
         if(!s.blackTex.empty()&&util::FileIO::exists("data\\texture\\"+s.blackTex))black=addTexture(s.blackTex);
     }
     auto material=[&](const std::vector<int>& ids,int x,int y){
@@ -269,7 +295,11 @@ inline void create(BrowEdit* editor,State& s){
     auto floor=[&](int x,int y){return hro_plan::floor(s.plan.gat,x,y);};
     bool banksEnabled=s.architecture&&s.rockBanks;
     std::vector<int> rockIds;
-    if(s.useMaterials)append(s.rocks,rockIds);
+    if(banksEnabled){
+        if(!s.rockTex.empty()&&util::FileIO::exists("data\\texture\\"+s.rockTex))
+            rockIds.push_back(addTexture(s.rockTex));
+        else rockIds.push_back(wallIds.front());
+    }
     if(rockIds.empty())rockIds=wallIds;
     std::vector<unsigned char> floorMask(std::size_t(s.w)*s.h,0);
     for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)floorMask[std::size_t(y)*s.w+x]=floor(x,y);
@@ -297,9 +327,9 @@ inline void create(BrowEdit* editor,State& s){
         auto z=hro_relief::subcell({ground->h1,ground->h2,ground->h3,ground->h4},x%2,y%2);
         c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];c->calcNormal();
     }
-    if(s.architecture&&(s.decorate||s.localLights)){
+    if(s.architecture&&(s.decorate||s.localLights||(s.linearModels&&s.linearSample>=0))){
         int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-(s.organic?6:15));
-        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask);
+        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1);
     }
     g->recalculateNormals();map->changed=true;
     auto raw=map.get();
@@ -316,8 +346,8 @@ inline void draw(BrowEdit* editor){
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
     if(s.architecture){
         ImGui::Text("%s: %s",tr("Reference","Referencia"),s.referenceName.c_str());
-        ImGui::TextWrapped("%s",tr("New layout, reference materials, newly placed props and local lights. Large structures and rails are not generated yet.",
-            "Distribucion nueva, materiales de referencia, decoracion y luces locales nuevas. Estructuras grandes y vias aun pendientes."));
+        ImGui::TextWrapped("%s",tr("New layout, reference materials, newly placed props and local lights. Experimental straight structures; bridges pending.",
+            "Distribucion nueva, materiales de referencia, decoracion y luces locales nuevas. Tramos lineales experimentales; puentes pendientes."));
         if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
         ImGui::SameLine();
         if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}
@@ -461,9 +491,26 @@ inline void draw(BrowEdit* editor){
         ImGui::Text("%s: %d | %s: %d | %s: %d",tr("Walkable","Transitables"),s.stats.cells,tr("Regions","Regiones"),s.stats.regions,tr("Unknown","Desconocidos"),s.plan.unknown);
     }
     if(s.hasEnvironment)ImGui::Checkbox(tr("Reuse reference materials and global lighting","Reutilizar materiales e iluminacion global de referencia"),&s.useMaterials);
+    if(s.architecture)ImGui::Checkbox(tr("Mix secondary textures (experimental)","Mezclar texturas secundarias (experimental)"),&s.mixMaterials);
     if(s.architecture){
         ImGui::Separator();
         ImGui::Checkbox(tr("Place small reference models","Colocar modelos pequenos de referencia"),&s.decorate);
+        if(!s.scene.linear.empty()&&ImGui::CollapsingHeader(tr("Linear structures (experimental)","Estructuras lineales (experimental)"))){
+            ImGui::Checkbox(tr("Place straight strips","Colocar tramos rectos"),&s.linearModels);
+            auto display=[&](int i){return i>=0&&i<int(s.scene.linear.size())?
+                s.scene.linear[i].name:std::string(tr("None","Ninguno"));};
+            if(ImGui::BeginCombo(tr("Reference model","Modelo de referencia"),display(s.linearSample).c_str())){
+                if(ImGui::Selectable(tr("None","Ninguno"),s.linearSample<0))s.linearSample=-1;
+                for(int i=0;i<int(s.scene.linear.size());++i){
+                    ImGui::PushID(i);
+                    if(ImGui::Selectable(display(i).c_str(),s.linearSample==i))s.linearSample=i;
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::TextWrapped("%s",tr("Choose a straight low rail/floor model. Only level clear strips are used; no curves, bridges or junctions.",
+                "Elige un modelo recto de via/suelo bajo. Solo tramos despejados y nivelados; sin curvas, puentes ni cruces."));
+        }
         ImGui::Checkbox(tr("Generate local lights and lightmaps","Generar luces locales y lightmaps"),&s.localLights);
         ImGui::SliderInt(tr("Decoration / lighting density","Densidad decoracion / luces"),&s.decorationDensity,0,100,"%d%%");
         ImGui::SliderInt(tr("Lightmap brightness","Brillo lightmaps"),&s.brightness,75,180,"%d%%");
@@ -479,6 +526,16 @@ inline void draw(BrowEdit* editor){
     ImGui::InputText(tr("Texture filter","Filtro de texturas"),s.filter,sizeof(s.filter));
     textureCombo(s,tr("Floor texture","Textura suelo"),s.floorTex);
     textureCombo(s,tr("Wall texture","Textura pared"),s.wallTex);
+    if(s.architecture&&s.rockBanks){
+        if(ImGui::BeginCombo(tr("Reference rock texture","Textura roca de referencia"),s.rockTex.empty()?tr("Wall texture","Textura pared"):util::iso_8859_1_to_utf8(s.rockTex).c_str())){
+            for(auto& f:s.rocks){
+                auto d=util::iso_8859_1_to_utf8(f);
+                if(ImGui::Selectable(d.c_str(),s.rockTex==f))s.rockTex=f;
+            }
+            ImGui::EndCombo();
+        }
+        if(!s.textures.empty())textureCombo(s,tr("Other rock texture","Otra textura roca"),s.rockTex);
+    }
     if(ImGui::Button(tr("Create new map","Crear mapa nuevo"))){
         try{
             if(!hro_minimap::valid(s.plan.gat))throw std::runtime_error("Load an image first / Carga una imagen primero.");
