@@ -77,7 +77,8 @@ inline Reference capture(Map* map){
 struct Result {int models=0,lights=0,blocked=0,lightmaps=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
-        const hro_minimap::Grid& original,float brightness=1.0f){
+        const hro_minimap::Grid& original,float brightness=1.0f,
+        const std::vector<unsigned char>& rockMask={}){
     Result result;auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
     auto collision=layout;const int w=g->width,h=g->height;
     std::mt19937 rng(seed^0x4af39c21u);
@@ -197,9 +198,30 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         int index=int(g->lightmaps.size());g->lightmaps.push_back(lm);
         cache.emplace(std::move(bytes),index);g->tiles[tile]->lightmapIndex=index;
     };
+    // Illuminate the rock from nearby path samples, with distance
+    // attenuation. Black background never receives additive light.
+    auto rockShade=[&](int vx,int vy){
+        hro_ambient::Shade sum{};float weight=0;
+        for(int dy=-4;dy<=3;++dy)for(int dx=-4;dx<=3;++dx){
+            int xx=vx+dx,yy=vy+dy;if(!isFloor(xx,yy))continue;
+            float d=std::sqrt((dx+0.5f)*(dx+0.5f)+(dy+0.5f)*(dy+0.5f));
+            float a=1.0f/(1+d*d);
+            auto z=center(xx,yy);
+            sum[0]+=z[0]*a*0.8f;
+            for(int k=1;k<4;++k)sum[k]+=z[k]*a/(1+d*0.6f);
+            weight+=a;
+        }
+        if(weight>0){
+            for(auto& c:sum)c/=weight;
+            sum[0]=hro_ambient::clamp(sum[0],0.20f,0.8f);
+        }else sum={0.22f,0,0,0};
+        return sum;
+    };
     for(int y=0;y<h;++y)for(int x=0;x<w;++x){
         auto c=g->cubes[x][y];
         if(isFloor(x,y))assign(c->tileUp,{corner(x,y,x,y),corner(x,y,x+1,y),corner(x,y,x,y+1),corner(x,y,x+1,y+1)});
+        else if(rockMask.size()==floor.size()&&rockMask[std::size_t(y)*w+x])
+            assign(c->tileUp,{rockShade(x,y),rockShade(x+1,y),rockShade(x,y+1),rockShade(x+1,y+1)});
         if(c->tileSide>=0&&x+1<w&&(isFloor(x,y)||isFloor(x+1,y))){
             auto s=center(isFloor(x,y)?x:x+1,y);assign(c->tileSide,{s,s,s,s});
         }

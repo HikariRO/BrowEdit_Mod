@@ -195,10 +195,12 @@ inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int
     struct Point{int x,y;};
     std::vector<Point> rooms;
     auto join=[&](Point a,Point b){
+        int width=passage;
+        if(organic)width=(std::min)(7,passage+int(rng()%3));
         auto line=[&](Point p,Point q){
             for(;;){
-                for(int dy=-(passage-1)/2;dy<=passage/2;++dy)
-                    for(int dx=-(passage-1)/2;dx<=passage/2;++dx)carve(p.x+dx,p.y+dy);
+                for(int dy=-(width-1)/2;dy<=width/2;++dy)
+                    for(int dx=-(width-1)/2;dx<=width/2;++dx)carve(p.x+dx,p.y+dy);
                 if(p.x==q.x&&p.y==q.y)break;
                 if(p.x!=q.x)p.x+=p.x<q.x?1:-1;else p.y+=p.y<q.y?1:-1;
             }
@@ -259,6 +261,17 @@ inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int
         }
         if(j!=i)join(rooms[i],rooms[j]);
     }
+    if(organic&&rooms.size()>3){
+        // Join a second nearby chamber as well: nearest-only links often
+        // duplicate the tree edge and leave a single linear route.
+        for(std::size_t i=0;i<rooms.size();++i)if(rng()%100<55){
+            std::vector<std::pair<int,std::size_t>> nearby;
+            for(std::size_t k=0;k<rooms.size();++k)if(k!=i)
+                nearby.push_back({std::abs(rooms[i].x-rooms[k].x)+std::abs(rooms[i].y-rooms[k].y),k});
+            std::sort(nearby.begin(),nearby.end());
+            join(rooms[i],rooms[nearby[1].second]);
+        }
+    }
     Plan p{{w*2,h*2,std::vector<hro_minimap::Byte>(std::size_t(w)*h*4,1)},0,{}};
     for(int y=0;y<p.gat.h-1;++y)for(int x=0;x<p.gat.w-1;++x)
         if(mask[std::size_t(y/2)*w+x/2])p.gat.types[std::size_t(y)*p.gat.w+x]=0;
@@ -274,13 +287,19 @@ inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed
     const int density=hro_minimap::valid(ref)?densityPercent(ref):35;
     Plan best;int bestScore=-1000000;
     for(unsigned i=0;i<16;++i){
+        // The extra organic corridors add coverage; explore both small
+        // and large chambers rather than always selecting the sparsest.
         auto p=irregularDungeon(w,h,seed+0x9e3779b9u*i,depth,passage,
-            density-12+int(i%5)*5+(organic?8:0),organic);
+            density-12+int(i%5)*5+(organic?4:0),organic);
         int delta=hro_minimap::valid(ref)?layoutDifference(ref,p.gat):100;
         int error=std::abs(densityPercent(p.gat)-density);
         // Prefer candidates satisfying both novelty and coverage, not just
         // layouts with very little floor. Never silently lower the minimum.
-        int score=(delta>=minimum?10000:0)+(error<=15?1000:0)+delta-error*5;
+        // Once the novelty threshold is met, coverage takes precedence.
+        // Do not reward empty floor just because it is very different.
+        int score=organic?
+            ((delta>=minimum&&error<=6)?20000:(delta>=minimum?10000:0))-error*100+(std::min)(delta,minimum)*2:
+            (delta>=minimum?10000:0)+(error<=15?1000:0)+delta-error*5;
         if(score>bestScore){bestScore=score;best=std::move(p);}
     }
     return best;
