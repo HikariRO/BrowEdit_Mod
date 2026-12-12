@@ -2,6 +2,8 @@
 #include "HroPlanAmbientCore.h"
 #include "HroPlanRelief.h"
 #include "HroPlanStyle.h"
+#include "HroPlanAssembly.h"
+#include <iostream>
 #include <browedit/components/RsmRenderer.h>
 #include <browedit/components/BillboardRenderer.h>
 #include <map>
@@ -12,6 +14,11 @@ struct ModelSample {
     int radius;
     float bottomOffset;
 };
+struct AssemblyPiece {
+    nlohmann::json components;
+    std::string objectName;
+    float x,y,z;
+};
 struct LinearSample {
     nlohmann::json components;
     std::string name,objectName;
@@ -21,6 +28,8 @@ struct LinearSample {
 struct LightSample {std::array<float,3> color;float range,strength;};
 struct Reference {
     std::vector<ModelSample> models;
+    std::vector<AssemblyPiece> pieces;
+    std::vector<hro_assembly::Group> groups;
     std::vector<LinearSample> linear;
     int suggestedLinear=-1;
     std::vector<LightSample> lights;
@@ -49,6 +58,7 @@ inline Reference capture(Map* map){
     }
     if(n){double maxc=(std::max)({rgb[0],rgb[1],rgb[2]});
         if(maxc>0)for(int k=0;k<3;++k)r.color[k]=float(rgb[k]/maxc);}
+    std::vector<hro_assembly::Piece> bounds;
     map->rootNode->traverse([&](Node* node){
         auto o=node->getComponent<RswObject>();if(!o||!finite(o->position))return;
         if(auto l=node->getComponent<RswLight>()){
@@ -96,13 +106,40 @@ inline Reference capture(Map* map){
                 if(r.suggestedLinear<0&&hro_style::trackName(m->fileName))r.suggestedLinear=int(r.linear.size())-1;
             }
         }
-        if(dim.x<0.5f||dim.z<0.5f||dim.y<0.5f||dim.x>25||dim.z>25||dim.y>45||
-            (std::max)(dim.x,dim.z)>4*(std::min)(dim.x,dim.z))return;
+        // Low elongated pieces belong to the separate linear library.
+        // Do not turn them into randomly oriented blocking props.
+        if(dim.y<=4&&length>=12&&length>=width*1.6f)return;
+        if(dim.x<0.5f||dim.z<0.5f||dim.y<0.5f)return;
         int gx=int(std::floor(ax/10)),gy=int(std::floor((10*g->height+10-az)/10));
         if(gx<0||gy<0||gx>=g->width||gy>=g->height)return;
         auto c=g->cubes[gx][gy];if(!c||c->tileUp<0)return;
         float ground=-(c->h1+c->h2+c->h3+c->h4)/4;
         if(std::abs(lo.y-ground)>8)return;
+        // A group may include medium equipment and support structures.
+        // Capture geometry bounds, not a terrain fragment. Require
+        // approximately level, textured ground beneath the whole piece.
+        if(dim.x<=55&&dim.z<=55&&dim.y<=100&&bounds.size()<2048&&
+            !hro_style::trackName(m->fileName)){
+            float y0=10*g->height+10-hi.z,y1=10*g->height+10-lo.z;
+            int x0=int(std::floor(lo.x/10)),x1=int(std::ceil(hi.x/10))-1;
+            int yy0=int(std::floor(y0/10)),yy1=int(std::ceil(y1/10))-1;
+            bool supported=x0>=0&&yy0>=0&&x1<g->width&&yy1<g->height;
+            for(int y=yy0;supported&&y<=yy1;++y)for(int x=x0;x<=x1;++x){
+                auto c=g->cubes[x][y];
+                if(!c||c->tileUp<0){supported=false;break;}
+                for(float h:c->heights)if(!std::isfinite(h)||std::abs(h+ground)>5){supported=false;break;}
+                if(!supported)break;
+            }
+            if(supported){
+                nlohmann::json object=*o,model=*m;
+                object["type"]="rswobject";model["type"]="rswmodel";
+                model["gatCollision"]=true;model["gatType"]=-1;
+                bounds.push_back({lo.x,y0,hi.x,y1,-ground,m->fileName});
+                r.pieces.push_back({nlohmann::json::array({object,model}),m->objectName,
+                    ax,5*g->height+o->position.z,o->position.y});
+            }
+        }
+        if(dim.x>25||dim.z>25||dim.y>45||length>4*width)return;
         float reach=(std::max)({std::abs(lo.x-ax),std::abs(hi.x-ax),std::abs(lo.z-az),std::abs(hi.z-az)});
         if(!std::isfinite(reach)||reach>17.5f)return;
         int radius=int(std::ceil((reach+2.5f)/5));
@@ -112,13 +149,14 @@ inline Reference capture(Map* map){
         model["gatCollision"]=true;
         r.models.push_back({nlohmann::json::array({object,model}),m->objectName,radius,lo.y+o->position.y});
     });
+    r.groups=hro_assembly::learn(bounds);
     return r;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness=1.0f,
-        const std::vector<unsigned char>& rockMask={},int linearSample=-1){
+        const std::vector<unsigned char>& rockMask={},int linearSample=-1,bool assemblies=true){
     Result result;auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
     auto collision=layout;const int w=g->width,h=g->height;
     std::mt19937 rng(seed^0x4af39c21u);
@@ -168,15 +206,72 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
                 n->addComponentsFromJson(data);
                 if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
             }
-            ++strips;
+            ++strips;++result.linear;
         }
     }
     int target=(std::min)(180,int(floorCells.size())*density/1600);
-    int budget=int(positions.size()/20); // at most 5% of floor GAT
+    int budget=int(positions.size()*8/100); // combined props and assemblies: at most 8% of floor GAT
     if(minCoverage>0){
         int minCells=int((std::size_t(layout.w-1)*(layout.h-1)*minCoverage+99)/100);
         budget=(std::min)(budget,(std::max)(0,int(positions.size())-minCells));
     }
+    // Relocate coherent local assemblies as a unit. The original model
+    // positions relative to one another are preserved, not the map layout.
+    struct PlacedGroup {const hro_assembly::Group* group;float x,y,height;};
+    std::vector<PlacedGroup> placed;
+    if(assemblies&&density>0&&!ref.groups.empty()){
+        int wanted=(std::min)(12,(std::max)(1,int(floorCells.size())*density/65000));
+        std::vector<int> candidates=floorCells;
+        for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
+        std::vector<int> order(ref.groups.size());
+        for(int i=0;i<int(order.size());++i)order[i]=i;
+        for(std::size_t i=order.size();i>1;--i)std::swap(order[i-1],order[rng()%i]);
+        int startBudget=budget;
+        for(int gi:order){
+            if(int(placed.size())>=wanted||budget<9)break;
+            auto& group=ref.groups[gi];
+            float hx=(group.x1-group.x0)*0.5f,hy=(group.y1-group.y0)*0.5f;
+            int checked=0;
+            for(auto pos:candidates){
+                if(++checked>1800)break;
+                float px=(pos%w)*10+5.0f,py=(pos/w)*10+5.0f;
+                auto rect=hro_style::footprint(px,py,hx,hy,2.5f);
+                if(!hro_style::clear(collision,rect,used))continue;
+                float low=1e9f,high=-1e9f;
+                for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
+                    auto c=gat->cubes[xx][yy];
+                    low=(std::min)({low,c->h1,c->h2,c->h3,c->h4});
+                    high=(std::max)({high,c->h1,c->h2,c->h3,c->h4});
+                }
+                if(high-low>5)continue;
+                int cost=hro_assembly::reserve(collision,rect,budget,used);
+                if(!cost)continue;
+                budget-=cost;
+                placed.push_back({&group,px,py,(low+high)*0.5f});
+                break;
+            }
+        }
+        if(hro_plan::scan(collision).regions!=1||
+           (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,collision)<minDifference)){
+            collision=layout;placed.clear();budget=startBudget;
+        }
+        result.blocked=startBudget-budget;
+        for(auto p:placed){
+            float cx=(p.group->x0+p.group->x1)*0.5f,cy=(p.group->y0+p.group->y1)*0.5f;
+            ++result.groups;
+            for(int index:p.group->members){
+                const auto& m=ref.pieces[index];
+                auto data=m.components;
+                data[0]["position"]=glm::vec3(p.x+m.x-cx-5*w,
+                    p.height+m.z-p.group->base,p.y+m.y-cy-5*h);
+                auto n=new Node("HRO_group_"+std::to_string(result.groups)+"_"+std::to_string(++result.models),map->rootNode);
+                n->addComponentsFromJson(data);
+                if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
+            }
+        }
+    }
+    auto groupCollision=collision;
+    int groupBlocked=result.blocked;
     struct Pending{const ModelSample* sample;int x,y;};
     std::vector<Pending> pending;
     if(objects&&!ref.models.empty()&&!positions.empty()){
@@ -201,7 +296,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         // On failure keep the original connected floor, not partial props.
         if(hro_plan::scan(collision).regions!=1||
            (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,collision)<minDifference)){
-            collision=layout;pending.clear();result.blocked=0;
+            collision=groupCollision;pending.clear();result.blocked=groupBlocked;
         }
         for(const auto& p:pending){
             auto data=p.sample->components;
@@ -212,9 +307,11 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             n->addComponentsFromJson(data);
             if(auto m=n->getComponent<RswModel>())m->objectName=p.sample->objectName;
         }
-        for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x)
-            gat->cubes[x][y]->gatType=collision.types[std::size_t(y)*gat->width+x];
     }
+    for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x)
+        gat->cubes[x][y]->gatType=collision.types[std::size_t(y)*gat->width+x];
+    std::cout<<"HRO generation: learned groups="<<ref.groups.size()<<" placed groups="<<result.groups
+        <<" straight strips="<<result.linear<<" models="<<result.models<<" blocked GAT="<<result.blocked<<std::endl;
     if(!lights||floorCells.empty()||density==0)return result;
     std::vector<hro_ambient::Lamp> lamps;
     // Distribute local light sources across the actual new floor.

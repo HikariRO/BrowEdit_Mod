@@ -28,7 +28,7 @@ struct State {
     int seed=12345,rooms=4,passage=3,role=0,brush=3,novelty=65;
     bool useMaterials=true,hasEnvironment=false,decorate=true,localLights=true;
     int decorationDensity=85,brightness=135,relief=24;
-    bool organic=true,rockBanks=true,mixMaterials=false,linearModels=true;
+    bool organic=true,rockBanks=true,mixMaterials=false,linearModels=true,assemblies=true;
     int linearSample=-1;
     std::string rockTex;
     int bankWidth=4,bankRise=65;
@@ -327,9 +327,9 @@ inline void create(BrowEdit* editor,State& s){
         auto z=hro_relief::subcell({ground->h1,ground->h2,ground->h3,ground->h4},x%2,y%2);
         c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];c->calcNormal();
     }
-    if(s.architecture&&(s.decorate||s.localLights||(s.linearModels&&s.linearSample>=0))){
+    if(s.architecture&&(s.decorate||s.localLights||s.assemblies||(s.linearModels&&s.linearSample>=0))){
         int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-(s.organic?6:15));
-        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1);
+        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1,s.assemblies);
     }
     g->recalculateNormals();map->changed=true;
     auto raw=map.get();
@@ -495,6 +495,10 @@ inline void draw(BrowEdit* editor){
     if(s.architecture){
         ImGui::Separator();
         ImGui::Checkbox(tr("Place small reference models","Colocar modelos pequenos de referencia"),&s.decorate);
+        ImGui::Checkbox(tr("Reuse local model assemblies","Reutilizar conjuntos de modelos"),&s.assemblies);
+        ImGui::Text("%s: %d",tr("Detected local assemblies","Conjuntos locales detectados"),int(s.scene.groups.size()));
+        if(s.assemblies&&s.scene.groups.empty())ImGui::TextWrapped("%s",tr("No supported assemblies found; view source models first.",
+            "No se detectaron conjuntos apoyados en suelo; visualiza primero los modelos originales."));
         if(!s.scene.linear.empty()&&ImGui::CollapsingHeader(tr("Linear structures (experimental)","Estructuras lineales (experimental)"))){
             ImGui::Checkbox(tr("Place straight strips","Colocar tramos rectos"),&s.linearModels);
             auto display=[&](int i){return i>=0&&i<int(s.scene.linear.size())?
