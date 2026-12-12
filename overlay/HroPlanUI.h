@@ -47,7 +47,8 @@ struct State {
     hro_plan::Plan plan;
     hro_plan::Stats stats;
     std::vector<std::string> textures;
-    std::string floorTex,wallTex,message;
+    std::string floorTex,wallTex,message,report;
+    bool showReport=false;
 };
 inline State& state(){static State s;return s;}
 inline void open(BrowEdit* editor,bool architecture=false){
@@ -329,7 +330,17 @@ inline void create(BrowEdit* editor,State& s){
     }
     if(s.architecture&&(s.decorate||s.localLights||s.assemblies||(s.linearModels&&s.linearSample>=0))){
         int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-(s.organic?6:15));
-        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1,s.assemblies);
+        auto result=hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1,s.assemblies);
+        s.report=std::string(tr("Reference: ","Referencia: "))+s.referenceName+"\n"+
+            tr("Rail-named source objects: ","Objetos ferroviarios en origen: ")+std::to_string(s.scene.railObjects)+"\n"+
+            tr("Eligible linear variants: ","Variantes lineales aptas: ")+std::to_string(s.scene.linear.size())+"\n"+
+            tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
+            tr("Assemblies placed / detected: ","Conjuntos colocados / detectados: ")+std::to_string(result.groups)+" / "+std::to_string(s.scene.groups.size())+"\n"+
+            tr("Models / lights: ","Modelos / luces: ")+std::to_string(result.models)+" / "+std::to_string(result.lights)+"\n"+
+            tr("Lightmaps: ","Lightmaps: ")+std::to_string(result.lightmaps)+"\n"+
+            tr("Blocked decoration cells: ","Celdas bloqueadas por decoracion: ")+std::to_string(result.blocked);
+        if(s.linearModels&&result.linear==0)s.report+="\n"+std::string(tr("No compatible level strip placed. Check model and relief.","No se coloco ningun tramo nivelado compatible. Revisa modelo y relieve."));
+        s.showReport=true;
     }
     g->recalculateNormals();map->changed=true;
     auto raw=map.get();
@@ -339,7 +350,16 @@ inline void create(BrowEdit* editor,State& s){
     editor->activeMapView=&editor->mapViews.back();
 }
 inline void draw(BrowEdit* editor){
-    auto& s=state();const char* id=s.architecture?
+    auto& s=state();
+    const char* reportId=tr("Generation report###HroPlanReport","Informe de generacion###HroPlanReport");
+    if(s.showReport){ImGui::OpenPopup(reportId);s.showReport=false;}
+    if(ImGui::BeginPopupModal(reportId,nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+        ImGui::TextUnformatted(s.report.c_str());
+        if(ImGui::Button(tr("Copy report","Copiar informe")))ImGui::SetClipboardText(s.report.c_str());
+        ImGui::SameLine();if(ImGui::Button(tr("Close","Cerrar")))ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    const char* id=s.architecture?
         tr("New map from open map###HroPlan","Generar mapa nuevo desde abierto###HroPlan"):
         tr("New map from minimap###HroPlan","Nuevo desde minimapa###HroPlan");
     if(s.pending){ImGui::OpenPopup(id);s.pending=false;}
@@ -499,10 +519,14 @@ inline void draw(BrowEdit* editor){
         ImGui::Text("%s: %d",tr("Detected local assemblies","Conjuntos locales detectados"),int(s.scene.groups.size()));
         if(s.assemblies&&s.scene.groups.empty())ImGui::TextWrapped("%s",tr("No supported assemblies found; view source models first.",
             "No se detectaron conjuntos apoyados en suelo; visualiza primero los modelos originales."));
+        ImGui::Text("%s: %d | %s: %d",tr("Rail-named source objects","Objetos ferroviarios en origen"),s.scene.railObjects,
+            tr("Eligible linear variants","Variantes lineales aptas"),int(s.scene.linear.size()));
         if(!s.scene.linear.empty()&&ImGui::CollapsingHeader(tr("Linear structures (experimental)","Estructuras lineales (experimental)"))){
             ImGui::Checkbox(tr("Place straight strips","Colocar tramos rectos"),&s.linearModels);
             auto display=[&](int i){return i>=0&&i<int(s.scene.linear.size())?
-                s.scene.linear[i].name:std::string(tr("None","Ninguno"));};
+                s.scene.linear[i].name+" | "+(s.scene.linear[i].alongX?"X":"Y")+" | "+
+                std::to_string(int(s.scene.linear[i].pitch*10)/10.0f)+" | n="+std::to_string(s.scene.linear[i].evidence):
+                std::string(tr("None","Ninguno"));};
             if(ImGui::BeginCombo(tr("Reference model","Modelo de referencia"),display(s.linearSample).c_str())){
                 if(ImGui::Selectable(tr("None","Ninguno"),s.linearSample<0))s.linearSample=-1;
                 for(int i=0;i<int(s.scene.linear.size());++i){

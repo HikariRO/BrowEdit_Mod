@@ -24,6 +24,9 @@ struct LinearSample {
     std::string name,objectName;
     float length,width,offsetX,offsetZ,bottomOffset;
     bool alongX;
+    hro_style::RepeatPoint source;
+    float pitch=0;
+    int evidence=0;
 };
 struct LightSample {std::array<float,3> color;float range,strength;};
 struct Reference {
@@ -31,7 +34,7 @@ struct Reference {
     std::vector<AssemblyPiece> pieces;
     std::vector<hro_assembly::Group> groups;
     std::vector<LinearSample> linear;
-    int suggestedLinear=-1;
+    int suggestedLinear=-1,railObjects=0;
     std::vector<LightSample> lights;
     std::array<float,3> color{0.85f,0.78f,0.68f};
     float ambient=0.4f;
@@ -59,6 +62,7 @@ inline Reference capture(Map* map){
     if(n){double maxc=(std::max)({rgb[0],rgb[1],rgb[2]});
         if(maxc>0)for(int k=0;k<3;++k)r.color[k]=float(rgb[k]/maxc);}
     std::vector<hro_assembly::Piece> bounds;
+    std::vector<hro_style::RepeatPoint> repeatPoints;
     map->rootNode->traverse([&](Node* node){
         auto o=node->getComponent<RswObject>();if(!o||!finite(o->position))return;
         if(auto l=node->getComponent<RswLight>()){
@@ -69,6 +73,15 @@ inline Reference capture(Map* map){
         }
         auto m=node->getComponent<RswModel>();auto renderer=node->getComponent<RsmRenderer>();
         auto rsm=node->getComponent<Rsm>();
+        bool namedRail=m&&hro_style::trackName(m->fileName);
+        hro_style::RepeatPoint origin{};
+        if(m&&namedRail&&finite(o->scale)&&finite(o->rotation)){
+            ++r.railObjects;
+            origin={m->fileName,o->position.x,o->position.z,o->position.y,o->rotation.y,
+                o->scale.x,o->scale.y,o->scale.z};
+            if(std::abs(o->rotation.x)<0.1f&&std::abs(o->rotation.z)<0.1f&&repeatPoints.size()<4096)
+                repeatPoints.push_back(origin);
+        }
         // Do not guess dimensions for unloaded models, animated models,
         // bridges, rails, large structures or hanging/floating props.
         if(!m||!renderer||!renderer->matrixCached||!rsm||!rsm->loaded||
@@ -80,35 +93,41 @@ inline Reference capture(Map* map){
         // world bounds and require the complete source footprint to be floor.
         // Never infer that a tall bridge or a blocking beam is a rail.
         float length=(std::max)(dim.x,dim.z),width=(std::min)(dim.x,dim.z);
-        if(gat&&r.linear.size()<128&&width>=1&&width<=20&&length>=12&&length<=100&&
-            length>=width*1.6f&&dim.y>=0.1f&&dim.y<=4&&
+        bool namedStraight=namedRail&&hro_style::straightTrackName(m->fileName);
+        if(gat&&r.linear.size()<192&&width>=1&&width<=(namedStraight?35:20)&&length>=(namedStraight?8:12)&&length<=100&&
+            length>=width*(namedStraight?1.15f:1.6f)&&dim.y>=0.1f&&dim.y<=(namedStraight?8:4)&&
             std::abs(o->rotation.x)<0.1f&&std::abs(o->rotation.z)<0.1f&&
             std::abs(o->rotation.y-90*std::round(o->rotation.y/90))<0.1f){
             float cx=(lo.x+hi.x)*0.5f,cz=(lo.z+hi.z)*0.5f;
             float cy=10*g->height+10-cz;
             auto bounds=hro_style::footprint(cx,cy,dim.x/2,dim.z/2);
             bool valid=bounds.x0>=0&&bounds.y0>=0&&bounds.x1<gat->width-1&&bounds.y1<gat->height-1;
+            int cells=0,grounded=0;
             for(int y=bounds.y0;valid&&y<=bounds.y1;++y)for(int x=bounds.x0;x<=bounds.x1;++x){
-                auto c=gat->cubes[x][y];
-                if(!c||c->gatType!=0){valid=false;break;}
+                ++cells;auto c=gat->cubes[x][y];
+                if(!c){valid=false;break;}
                 float height=-(c->h1+c->h2+c->h3+c->h4)/4;
-                if(std::abs(height-lo.y)>4){valid=false;break;}
+                if(c->gatType==0&&std::isfinite(height)&&std::abs(height-lo.y)<=(namedStraight?8:4))++grounded;
             }
+            // Source rails often straddle blocked edge cells. Require
+            // actual grounded walkable evidence; destination must still
+            // have a completely clear footprint.
+            valid=valid&&cells>0&&grounded*100>=cells*(namedStraight?65:100);
             bool duplicate=false;for(auto& sample:r.linear)
-                if(sample.name==m->fileName&&sample.alongX==(dim.x>=dim.z)){duplicate=true;break;}
+                if(sample.name==m->fileName&&sample.alongX==(dim.x>=dim.z)&&
+                    std::abs(sample.length-length)<0.5f&&std::abs(sample.width-width)<0.5f){duplicate=true;break;}
             if(valid&&!duplicate){
                 nlohmann::json object=*o,model=*m;
                 object["type"]="rswobject";model["type"]="rswmodel";
                 model["gatCollision"]=false;
                 model["gatType"]=-1;
                 r.linear.push_back({nlohmann::json::array({object,model}),m->fileName,m->objectName,
-                    length,width,cx-ax,cz-az,lo.y+o->position.y,dim.x>=dim.z});
-                if(r.suggestedLinear<0&&hro_style::trackName(m->fileName))r.suggestedLinear=int(r.linear.size())-1;
+                    length,width,cx-ax,cz-az,lo.y+o->position.y,dim.x>=dim.z,origin,0,0});
             }
         }
         // Low elongated pieces belong to the separate linear library.
         // Do not turn them into randomly oriented blocking props.
-        if(dim.y<=4&&length>=12&&length>=width*1.6f)return;
+        if(namedRail||(dim.y<=4&&length>=12&&length>=width*1.6f))return;
         if(dim.x<0.5f||dim.z<0.5f||dim.y<0.5f)return;
         int gx=int(std::floor(ax/10)),gy=int(std::floor((10*g->height+10-az)/10));
         if(gx<0||gy<0||gx>=g->width||gy>=g->height)return;
@@ -118,7 +137,8 @@ inline Reference capture(Map* map){
         // A group may include medium equipment and support structures.
         // Capture geometry bounds, not a terrain fragment. Require
         // approximately level, textured ground beneath the whole piece.
-        if(dim.x<=55&&dim.z<=55&&dim.y<=100&&bounds.size()<2048&&
+        float maxSpan=hro_style::supportName(m->fileName)?85.0f:55.0f;
+        if(dim.x<=maxSpan&&dim.z<=maxSpan&&dim.y<=100&&bounds.size()<2048&&
             !hro_style::trackName(m->fileName)){
             float y0=10*g->height+10-hi.z,y1=10*g->height+10-lo.z;
             int x0=int(std::floor(lo.x/10)),x1=int(std::ceil(hi.x/10))-1;
@@ -150,9 +170,19 @@ inline Reference capture(Map* map){
         r.models.push_back({nlohmann::json::array({object,model}),m->objectName,radius,lo.y+o->position.y});
     });
     r.groups=hro_assembly::learn(bounds);
+    int best=-1;
+    for(int i=0;i<int(r.linear.size());++i){
+        auto& m=r.linear[i];m.pitch=m.length;
+        if(!hro_style::straightTrackName(m.name))continue;
+        auto measured=hro_style::repeatPitch(repeatPoints,m.source,m.alongX,m.length);
+        if(measured.evidence){m.pitch=measured.step;m.evidence=measured.evidence;}
+        // Require repeat evidence for automatic selection, not just a
+        // suggestive name; manual selection remains possible.
+        if(m.evidence>best&&m.evidence>=4){best=m.evidence;r.suggestedLinear=i;}
+    }
     return r;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness=1.0f,
@@ -172,41 +202,51 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     // models which the source GAT explicitly allowed walking across.
     std::vector<unsigned char> used(layout.types.size(),0);
     if(linearSample>=0&&linearSample<int(ref.linear.size())&&density>0){
-        const auto& m=ref.linear[linearSample];
-        int strips=0;
+        const auto& selected=ref.linear[linearSample];
+        std::vector<const LinearSample*> variants{&selected};
+        // Use genuine source instances in both orientations; no guessed
+        // rotations, scaling or arbitrary corner pieces.
+        const LinearSample* perpendicular=nullptr;
+        for(auto& m:ref.linear)if(m.name==selected.name&&m.alongX!=selected.alongX&&m.evidence>=4&&
+            (!perpendicular||m.evidence>perpendicular->evidence))perpendicular=&m;
+        if(perpendicular)variants.push_back(perpendicular);
         std::vector<int> candidates=floorCells;
         for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
-        int desired=(std::min)(10,(std::max)(1,int(floorCells.size())*density/45000));
+        int desired=(std::min)(28,(std::max)(2,int(floorCells.size())*density/22000));
         for(auto pos:candidates){
-            if(strips>=desired)break;
+            if(result.linear>=desired)break;
             float x=(pos%w)*10+5.0f,y=(pos/w)*10+5.0f;
-            // Each strip contains 3 or 4 copies, touching measured
-            // bounding boxes. No attempt to rotate or invent junctions.
-            int count=3+int(rng()%2);
-            float hx=m.alongX?m.length*count/2:m.width/2;
-            float hy=m.alongX?m.width/2:m.length*count/2;
-            auto rect=hro_style::footprint(x,y,hx,hy,5);
-            if(!hro_style::clear(layout,rect,used))continue;
-            float lo=1e9f,hi=-1e9f;
-            for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
-                auto c=gat->cubes[xx][yy];
-                lo=(std::min)({lo,c->h1,c->h2,c->h3,c->h4});
-                hi=(std::max)({hi,c->h1,c->h2,c->h3,c->h4});
+            bool placed=false;
+            for(std::size_t variant=0;variant<variants.size()&&!placed;++variant){
+                const auto& m=*variants[(variant+std::size_t(result.linear))%variants.size()];
+                for(int count=6;count>=2;--count){
+                    float span=m.length+(count-1)*m.pitch;
+                    float hx=m.alongX?span/2:m.width/2,hy=m.alongX?m.width/2:span/2;
+                    auto rect=hro_style::footprint(x,y,hx,hy,2.5f);
+                    if(!hro_style::clear(layout,rect,used))continue;
+                    float low=1e9f,high=-1e9f;
+                    for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
+                        auto c=gat->cubes[xx][yy];
+                        low=(std::min)({low,c->h1,c->h2,c->h3,c->h4});
+                        high=(std::max)({high,c->h1,c->h2,c->h3,c->h4});
+                    }
+                    // One level for all models: prevents steps between
+                    // adjacent pieces. Only accept nearly level ground.
+                    if(high-low>4)continue;
+                    hro_style::mark(layout,rect,used);
+                    for(int k=0;k<count;++k){
+                        float shift=(k-(count-1)*0.5f)*m.pitch;
+                        float px=x+(m.alongX?shift:0),py=y+(m.alongX?0:shift);
+                        auto data=m.components;
+                        data[0]["position"]=glm::vec3(px-5*w-m.offsetX,(low+high)*0.5f+m.bottomOffset,py-5*h+m.offsetZ);
+                        auto n=new Node("HRO_linear_"+std::to_string(++result.models),map->rootNode);
+                        n->addComponentsFromJson(data);
+                        if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
+                        ++result.railPieces;
+                    }
+                    ++result.linear;placed=true;break;
+                }
             }
-            if(hi-lo>3)continue;
-            hro_style::mark(layout,rect,used);
-            for(int k=0;k<count;++k){
-                float shift=(k-(count-1)*0.5f)*m.length;
-                float px=x+(m.alongX?shift:0),py=y+(m.alongX?0:shift);
-                auto c=g->cubes[int(px/10)][int(py/10)];
-                float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},px/10-std::floor(px/10),py/10-std::floor(py/10));
-                auto data=m.components;
-                data[0]["position"]=glm::vec3(px-5*w-m.offsetX,height+m.bottomOffset,py-5*h+m.offsetZ);
-                auto n=new Node("HRO_linear_"+std::to_string(++result.models),map->rootNode);
-                n->addComponentsFromJson(data);
-                if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
-            }
-            ++strips;++result.linear;
         }
     }
     int target=(std::min)(180,int(floorCells.size())*density/1600);
@@ -220,12 +260,16 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     struct PlacedGroup {const hro_assembly::Group* group;float x,y,height;};
     std::vector<PlacedGroup> placed;
     if(assemblies&&density>0&&!ref.groups.empty()){
-        int wanted=(std::min)(12,(std::max)(1,int(floorCells.size())*density/65000));
+        int wanted=(std::min)(16,(std::max)(1,int(floorCells.size())*density/40000));
         std::vector<int> candidates=floorCells;
         for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
         std::vector<int> order(ref.groups.size());
         for(int i=0;i<int(order.size());++i)order[i]=i;
         for(std::size_t i=order.size();i>1;--i)std::swap(order[i-1],order[rng()%i]);
+        // Try structurally distinctive and larger assemblies first.
+        std::stable_sort(order.begin(),order.end(),[&](int a,int b){
+            return ref.groups[a].priority>ref.groups[b].priority;
+        });
         int startBudget=budget;
         for(int gi:order){
             if(int(placed.size())>=wanted||budget<9)break;
@@ -311,7 +355,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x)
         gat->cubes[x][y]->gatType=collision.types[std::size_t(y)*gat->width+x];
     std::cout<<"HRO generation: learned groups="<<ref.groups.size()<<" placed groups="<<result.groups
-        <<" straight strips="<<result.linear<<" models="<<result.models<<" blocked GAT="<<result.blocked<<std::endl;
+        <<" straight strips="<<result.linear<<" linear pieces="<<result.railPieces<<" models="<<result.models<<" blocked GAT="<<result.blocked<<std::endl;
     if(!lights||floorCells.empty()||density==0)return result;
     std::vector<hro_ambient::Lamp> lamps;
     // Distribute local light sources across the actual new floor.

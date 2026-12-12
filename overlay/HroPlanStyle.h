@@ -16,6 +16,13 @@ inline int rockMaterial(const std::vector<Material>& m){
     }
     return best;
 }
+inline bool legacyRailName(const std::string& s){
+    // GRF / RSW names can be CP949 bytes, Latin-1 expanded to UTF-8,
+    // or correctly decoded Unicode. Never rename the asset path.
+    return s.find("\xb7\xb9\xc0\xcf")!=std::string::npos||
+        s.find("\xc2\xb7\xc2\xb9\xc3\x80\xc3\x8f")!=std::string::npos||
+        s.find("레일")!=std::string::npos;
+}
 inline bool trackName(std::string s){
     for(auto& c:s)if(c>='A'&&c<='Z')c=char(c+32);
     auto slash=s.find_last_of("/\\");s=s.substr(slash==std::string::npos?0:slash+1);
@@ -25,7 +32,55 @@ inline bool trackName(std::string s){
        s.find("switch")!=std::string::npos||s.find("corner")!=std::string::npos||
        s.find("railing")!=std::string::npos||s.find("guardrail")!=std::string::npos)return false;
     return s.find("rail")!=std::string::npos||s.find("track")!=std::string::npos||
-        s.find("레일")!=std::string::npos||s.find("선로")!=std::string::npos||s.find("철로")!=std::string::npos;
+        legacyRailName(s)||s.find("선로")!=std::string::npos||s.find("철로")!=std::string::npos;
+}
+inline bool straightTrackName(std::string s){
+    for(auto& c:s)if(c>='A'&&c<='Z')c=char(c+32);
+    if(!trackName(s))return false;
+    // The audited mine uses rail01 as the common repeatable piece.
+    // Other numbered Korean variants may be junctions or curves.
+    if(legacyRailName(s))return s.find("01.rsm")!=std::string::npos||s.find("01.rsm2")!=std::string::npos;
+    return s.find("03.rsm")==std::string::npos&&s.find("02.rsm")==std::string::npos;
+}
+inline bool supportName(const std::string& s){
+    return s.find("버팀목")!=std::string::npos||
+        s.find("\xb9\xf6\xc6\xc0\xb8\xf1")!=std::string::npos||
+        s.find("\xc2\xb9\xc3\xb6\xc3\x86\xc3\x80\xc2\xb8\xc3\xb1")!=std::string::npos;
+}
+struct RepeatPoint{
+    std::string asset;
+    float x,y,z,rotation,sx,sy,sz;
+};
+struct Pitch {float step=0;int evidence=0;};
+// Learn pitch from measured source object positions. Nearest aligned
+// neighbors of the same model and scale, within its measured length.
+inline Pitch repeatPitch(const std::vector<RepeatPoint>& points,const RepeatPoint& sample,bool alongX,float length){
+    std::vector<const RepeatPoint*> matching;
+    auto eq=[](float a,float b){return std::abs(std::abs(a)-std::abs(b))<0.035f;};
+    for(auto& p:points)if(p.asset==sample.asset&&eq(p.sx,sample.sx)&&eq(p.sy,sample.sy)&&eq(p.sz,sample.sz)&&
+        std::abs(std::remainder(p.rotation-sample.rotation,180.0f))<1.0f)matching.push_back(&p);
+    if(!std::isfinite(length)||length<4||length>120)return {};
+    std::array<int,241> bins{};std::array<float,241> totals{};
+    for(auto p:matching){
+        float nearest=1e9f;
+        for(auto q:matching)if(q!=p&&std::abs(q->z-p->z)<=1.0f){
+            float along=std::abs(alongX?q->x-p->x:q->y-p->y);
+            float across=std::abs(alongX?q->y-p->y:q->x-p->x);
+            if(across<=1.5f&&along>=length*0.70f&&along<=length*1.25f)
+                nearest=(std::min)(nearest,along);
+        }
+        if(nearest<1e8f){
+            int bin=int(std::round(nearest*2));
+            if(bin>0&&bin<int(bins.size())){++bins[bin];totals[bin]+=nearest;}
+        }
+    }
+    Pitch best;
+    for(int i=1;i<int(bins.size())-1;++i){
+        int n=bins[i-1]+bins[i]+bins[i+1];
+        if(n>best.evidence){best.evidence=n;best.step=(totals[i-1]+totals[i]+totals[i+1])/n;}
+    }
+    if(best.evidence<4)return {};
+    return best;
 }
 struct Rect {int x0,y0,x1,y1;};
 inline Rect footprint(float x,float y,float halfX,float halfY,float margin=0){

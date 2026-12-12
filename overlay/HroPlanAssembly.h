@@ -2,7 +2,7 @@
 #include "HroPlanStyle.h"
 namespace hro_assembly {
 struct Piece {float x0,y0,x1,y1,base;std::string asset;};
-struct Group {std::vector<int> members;float x0,y0,x1,y1,base;};
+struct Group {std::vector<int> members;float x0,y0,x1,y1,base;int priority=0;};
 inline std::vector<Group> learn(const std::vector<Piece>& p){
     std::vector<Group> out;
     std::vector<unsigned char> used(p.size(),0);
@@ -23,14 +23,14 @@ inline std::vector<Group> learn(const std::vector<Piece>& p){
             auto b=p[item.second];
             float x0=(std::min)(g.x0,b.x0),y0=(std::min)(g.y0,b.y0);
             float x1=(std::max)(g.x1,b.x1),y1=(std::max)(g.y1,b.y1);
-            if(x1-x0>75||y1-y0>75)continue;
+            if(x1-x0>100||y1-y0>100)continue;
             g.x0=x0;g.y0=y0;g.x1=x1;g.y1=y1;g.members.push_back(item.second);
             if(g.members.size()>=10)break;
         }
         if(g.members.size()<3)continue;
         bool varied=false;for(int j:g.members)if(p[j].asset!=a.asset)varied=true;
         if(!varied&&g.members.size()<4)continue;
-        for(int j:g.members)used[j]=1;
+        for(int j:g.members){used[j]=1;g.priority+=hro_style::supportName(p[j].asset)?10:1;}
         out.push_back(std::move(g));
     }
     return out;
