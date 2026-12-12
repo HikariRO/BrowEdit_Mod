@@ -1,6 +1,20 @@
 #pragma once
 #include "HroPlanStyle.h"
 namespace hro_assembly {
+inline int propTarget(int floor,int sourceFloor,int sourceModels,int density){
+    if(floor<=0||density<=0)return 0;
+    int estimated=sourceFloor>0&&sourceModels>0?
+        int((std::min)(1200LL,1LL*floor*sourceModels*density/(100LL*sourceFloor))):
+        int((std::min)(1200LL,1LL*floor*density/2400));
+    return (std::min)(1200,(std::max)(1,estimated));
+}
+inline int lightTarget(int floor,int sourceFloor,int sourceLights,int density){
+    if(floor<=0||density<=0)return 0;
+    int estimated=sourceFloor>0&&sourceLights>0?
+        int((std::min)(180LL,1LL*floor*sourceLights*density/(100LL*sourceFloor))):
+        int((std::min)(180LL,1LL*floor*density/18000));
+    return (std::min)(180,(std::max)(1,estimated));
+}
 struct Piece {float x0,y0,x1,y1,base;std::string asset;};
 struct Group {std::vector<int> members;float x0,y0,x1,y1,base;int priority=0;};
 inline std::vector<Group> learn(const std::vector<Piece>& p){
@@ -25,7 +39,7 @@ inline std::vector<Group> learn(const std::vector<Piece>& p){
             float x1=(std::max)(g.x1,b.x1),y1=(std::max)(g.y1,b.y1);
             if(x1-x0>100||y1-y0>100)continue;
             g.x0=x0;g.y0=y0;g.x1=x1;g.y1=y1;g.members.push_back(item.second);
-            if(g.members.size()>=10)break;
+            if(g.members.size()>=18)break;
         }
         if(g.members.size()<3)continue;
         bool varied=false;for(int j:g.members)if(p[j].asset!=a.asset)varied=true;

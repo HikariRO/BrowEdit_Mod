@@ -337,6 +337,9 @@ inline void create(BrowEdit* editor,State& s){
             tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
             tr("Assemblies placed / detected: ","Conjuntos colocados / detectados: ")+std::to_string(result.groups)+" / "+std::to_string(s.scene.groups.size())+"\n"+
             tr("Models / lights: ","Modelos / luces: ")+std::to_string(result.models)+" / "+std::to_string(result.lights)+"\n"+
+            tr("Source models / learned props: ","Modelos origen / accesorios aprendidos: ")+std::to_string(s.scene.sourceModels)+" / "+std::to_string(s.scene.models.size())+"\n"+
+            tr("Props / walk-through props: ","Accesorios / transitables: ")+std::to_string(result.props)+" / "+std::to_string(result.walkableProps)+"\n"+
+            tr("Structure-associated lights: ","Luces cerca de estructuras: ")+std::to_string(result.anchoredLights)+"\n"+
             tr("Lightmaps: ","Lightmaps: ")+std::to_string(result.lightmaps)+"\n"+
             tr("Blocked decoration cells: ","Celdas bloqueadas por decoracion: ")+std::to_string(result.blocked);
         if(s.linearModels&&result.linear==0)s.report+="\n"+std::string(tr("No compatible level strip placed. Check model and relief.","No se coloco ningun tramo nivelado compatible. Revisa modelo y relieve."));

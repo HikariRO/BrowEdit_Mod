@@ -11,8 +11,8 @@ namespace hro_scene {
 struct ModelSample {
     nlohmann::json components;
     std::string objectName;
-    int radius;
-    float bottomOffset;
+    float halfX,halfY,offsetX,offsetY,bottomOffset;
+    bool walkable;
 };
 struct AssemblyPiece {
     nlohmann::json components;
@@ -36,6 +36,7 @@ struct Reference {
     std::vector<LinearSample> linear;
     int suggestedLinear=-1,railObjects=0;
     std::vector<LightSample> lights;
+    int sourceFloor=0,sourceModels=0;
     std::array<float,3> color{0.85f,0.78f,0.68f};
     float ambient=0.4f;
 };
@@ -61,6 +62,8 @@ inline Reference capture(Map* map){
     }
     if(n){double maxc=(std::max)({rgb[0],rgb[1],rgb[2]});
         if(maxc>0)for(int k=0;k<3;++k)r.color[k]=float(rgb[k]/maxc);}
+    if(gat)for(int y=0;y<gat->height-1;++y)for(int x=0;x<gat->width-1;++x)
+        if(gat->cubes[x][y]&&gat->cubes[x][y]->gatType==0)++r.sourceFloor;
     std::vector<hro_assembly::Piece> bounds;
     std::vector<hro_style::RepeatPoint> repeatPoints;
     map->rootNode->traverse([&](Node* node){
@@ -73,6 +76,7 @@ inline Reference capture(Map* map){
         }
         auto m=node->getComponent<RswModel>();auto renderer=node->getComponent<RsmRenderer>();
         auto rsm=node->getComponent<Rsm>();
+        if(m)++r.sourceModels;
         bool namedRail=m&&hro_style::trackName(m->fileName);
         hro_style::RepeatPoint origin{};
         if(m&&namedRail&&finite(o->scale)&&finite(o->rotation)){
@@ -159,15 +163,23 @@ inline Reference capture(Map* map){
                     ax,5*g->height+o->position.z,o->position.y});
             }
         }
-        if(dim.x>25||dim.z>25||dim.y>45||length>4*width)return;
-        float reach=(std::max)({std::abs(lo.x-ax),std::abs(hi.x-ax),std::abs(lo.z-az),std::abs(hi.z-az)});
-        if(!std::isfinite(reach)||reach>17.5f)return;
-        int radius=int(std::ceil((reach+2.5f)/5));
-        if(radius>4)return;
+        if(dim.x>35||dim.z>35||dim.y>65||length>5*width)return;
+        float cx=(lo.x+hi.x)*0.5f,cy=10*g->height+10-(lo.z+hi.z)*0.5f;
+        float ox=cx-ax,oy=cy-(5*g->height+o->position.z);
+        if(std::abs(ox)>30||std::abs(oy)>30)return;
+        auto rect=hro_style::footprint(cx,cy,dim.x/2,dim.z/2);
+        // Only reproduce a walk-through footprint when the original GAT
+        // explicitly permits every covered cell. Never guess from a name.
+        bool walkable=gat&&rect.x0>=0&&rect.y0>=0&&rect.x1<gat->width-1&&rect.y1<gat->height-1;
+        for(int y=rect.y0;walkable&&y<=rect.y1;++y)for(int x=rect.x0;x<=rect.x1;++x){
+            auto c=gat->cubes[x][y];
+            if(!c||c->gatType!=0){walkable=false;break;}
+        }
         nlohmann::json object=*o,model=*m;
         object["type"]="rswobject";model["type"]="rswmodel";
-        model["gatCollision"]=true;
-        r.models.push_back({nlohmann::json::array({object,model}),m->objectName,radius,lo.y+o->position.y});
+        model["gatCollision"]=!walkable;model["gatType"]=-1;
+        r.models.push_back({nlohmann::json::array({object,model}),m->objectName,
+            dim.x/2,dim.z/2,ox,oy,lo.y+o->position.y,walkable});
     });
     r.groups=hro_assembly::learn(bounds);
     int best=-1;
@@ -182,7 +194,7 @@ inline Reference capture(Map* map){
     }
     return r;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness=1.0f,
@@ -201,6 +213,11 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     // footprints from decoration but do not alter GAT: these are low
     // models which the source GAT explicitly allowed walking across.
     std::vector<unsigned char> used(layout.types.size(),0);
+    std::vector<std::pair<int,int>> lightAnchors;
+    auto anchor=[&](float x,float y){
+        int gx=int(x/10),gy=int(y/10);
+        if(gx>=0&&gy>=0&&gx<w&&gy<h)lightAnchors.push_back({gx,gy});
+    };
     if(linearSample>=0&&linearSample<int(ref.linear.size())&&density>0){
         const auto& selected=ref.linear[linearSample];
         std::vector<const LinearSample*> variants{&selected};
@@ -210,19 +227,22 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         for(auto& m:ref.linear)if(m.name==selected.name&&m.alongX!=selected.alongX&&m.evidence>=4&&
             (!perpendicular||m.evidence>perpendicular->evidence))perpendicular=&m;
         if(perpendicular)variants.push_back(perpendicular);
-        std::vector<int> candidates=floorCells;
+        // Search at GAT resolution, not only GND tile centers. A narrow
+        // corridor can fit the real rail only at one of these offsets.
+        std::vector<int> candidates=positions;
         for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
-        int desired=(std::min)(28,(std::max)(2,int(floorCells.size())*density/22000));
-        for(auto pos:candidates){
+        int desired=(std::min)(90,(std::max)(2,int(floorCells.size())*density/8500));
+        // Prefer long continuous runs before filling short gaps.
+        for(int count: {18,12,8,6,4,3,2})for(auto pos:candidates){
             if(result.linear>=desired)break;
-            float x=(pos%w)*10+5.0f,y=(pos/w)*10+5.0f;
+            float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
             bool placed=false;
             for(std::size_t variant=0;variant<variants.size()&&!placed;++variant){
                 const auto& m=*variants[(variant+std::size_t(result.linear))%variants.size()];
-                for(int count=6;count>=2;--count){
+                {
                     float span=m.length+(count-1)*m.pitch;
                     float hx=m.alongX?span/2:m.width/2,hy=m.alongX?m.width/2:span/2;
-                    auto rect=hro_style::footprint(x,y,hx,hy,2.5f);
+                    auto rect=hro_style::footprint(x,y,hx,hy,0.0f);
                     if(!hro_style::clear(layout,rect,used))continue;
                     float low=1e9f,high=-1e9f;
                     for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
@@ -244,13 +264,16 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
                         if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
                         ++result.railPieces;
                     }
+                    anchor(x,y);
                     ++result.linear;placed=true;break;
                 }
             }
         }
     }
-    int target=(std::min)(180,int(floorCells.size())*density/1600);
-    int budget=int(positions.size()*8/100); // combined props and assemblies: at most 8% of floor GAT
+    // Learn the source model density per walkable GAT cell, with hard
+    // limits to keep generation bounded on unusually large references.
+    int target=hro_assembly::propTarget(int(positions.size()),ref.sourceFloor,ref.sourceModels,density);
+    int budget=int(positions.size()*8/100); // unchanged blocking limit; walkable props cost no GAT
     if(minCoverage>0){
         int minCells=int((std::size_t(layout.w-1)*(layout.h-1)*minCoverage+99)/100);
         budget=(std::min)(budget,(std::max)(0,int(positions.size())-minCells));
@@ -260,7 +283,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     struct PlacedGroup {const hro_assembly::Group* group;float x,y,height;};
     std::vector<PlacedGroup> placed;
     if(assemblies&&density>0&&!ref.groups.empty()){
-        int wanted=(std::min)(16,(std::max)(1,int(floorCells.size())*density/40000));
+        int wanted=(std::min)(36,(std::max)(1,int(floorCells.size())*density/16000));
         std::vector<int> candidates=floorCells;
         for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
         std::vector<int> order(ref.groups.size());
@@ -302,7 +325,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         result.blocked=startBudget-budget;
         for(auto p:placed){
             float cx=(p.group->x0+p.group->x1)*0.5f,cy=(p.group->y0+p.group->y1)*0.5f;
-            ++result.groups;
+            ++result.groups;anchor(p.x,p.y);
             for(int index:p.group->members){
                 const auto& m=ref.pieces[index];
                 auto data=m.components;
@@ -315,41 +338,50 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         }
     }
     auto groupCollision=collision;
+    auto groupUsed=used;
     int groupBlocked=result.blocked;
-    struct Pending{const ModelSample* sample;int x,y;};
+    struct Pending{const ModelSample* sample;float x,y,height;};
     std::vector<Pending> pending;
     if(objects&&!ref.models.empty()&&!positions.empty()){
-        for(int attempt=0;attempt<target*100&&int(pending.size())<target&&budget>0;++attempt){
-            auto& m=ref.models[rng()%ref.models.size()];
-            int pos=positions[rng()%positions.size()],x=pos%layout.w,y=pos/layout.w;
-            // Avoid props that would visibly float or sink on sloped ground.
-            if(x-m.radius<0||y-m.radius<0||x+m.radius>=gat->width||y+m.radius>=gat->height)continue;
+        // Spatially distributed candidates, with measured rectangular
+        // footprints instead of a large symmetric radius around the pivot.
+        std::vector<int> candidates=positions;
+        for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
+        for(int pass=0;pass<4&&int(pending.size())<target;++pass)for(int pos:candidates){
+            if(int(pending.size())>=target)break;
+            const auto& m=ref.models[rng()%ref.models.size()];
+            float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
+            auto rect=hro_style::footprint(x,y,m.halfX,m.halfY);
+            if(!hro_style::clear(collision,rect,used))continue;
             float lo=1e9f,hi=-1e9f;
-            for(int yy=y-m.radius;yy<=y+m.radius;++yy)for(int xx=x-m.radius;xx<=x+m.radius;++xx){
+            for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
                 auto c=gat->cubes[xx][yy];
                 lo=(std::min)({lo,c->h1,c->h2,c->h3,c->h4});
                 hi=(std::max)({hi,c->h1,c->h2,c->h3,c->h4});
             }
             if(hi-lo>5)continue;
-            if(!hro_style::fits(layout,x,y,m.radius+1,used))continue;
-            int blocked=hro_ambient::reserveSquare(collision,x,y,m.radius,budget);
-            if(!blocked)continue;
-            pending.push_back({&m,x,y});budget-=blocked;result.blocked+=blocked;
+            int blocked=0;
+            if(!m.walkable){
+                blocked=hro_assembly::reserve(collision,rect,budget,used);
+                if(!blocked)continue;
+            }
+            hro_style::mark(layout,rect,used);
+            pending.push_back({&m,x-m.offsetX,y-m.offsetY,(lo+hi)*0.5f});
+            budget-=blocked;result.blocked+=blocked;
         }
-        // Check the final collision mask before adding a single object.
-        // On failure keep the original connected floor, not partial props.
+        // Keep the accepted structural layer if decoration invalidates GAT.
         if(hro_plan::scan(collision).regions!=1||
            (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,collision)<minDifference)){
-            collision=groupCollision;pending.clear();result.blocked=groupBlocked;
+            collision=groupCollision;used=groupUsed;pending.clear();result.blocked=groupBlocked;
         }
         for(const auto& p:pending){
             auto data=p.sample->components;
-            auto c=g->cubes[p.x/2][p.y/2];
-            float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},(p.x%2+0.5f)*0.5f,(p.y%2+0.5f)*0.5f);
-            data[0]["position"]=glm::vec3(p.x*5+2.5f-5*w,p.sample->bottomOffset+height,p.y*5+2.5f-5*h);
+            data[0]["position"]=glm::vec3(p.x-5*w,p.sample->bottomOffset+p.height,p.y-5*h);
             auto n=new Node("HRO_prop_"+std::to_string(++result.models),map->rootNode);
             n->addComponentsFromJson(data);
             if(auto m=n->getComponent<RswModel>())m->objectName=p.sample->objectName;
+            ++result.props;if(p.sample->walkable)++result.walkableProps;
+            anchor(p.x+p.sample->offsetX,p.y+p.sample->offsetY);
         }
     }
     for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x)
@@ -360,9 +392,24 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     std::vector<hro_ambient::Lamp> lamps;
     // Distribute local light sources across the actual new floor.
     // Avoid reusing the positions of any source objects or lights.
-    int lightTarget=(std::min)(120,(std::max)(1,int(floorCells.size())*density/4500));
+    int lightTarget=hro_assembly::lightTarget(int(positions.size()),ref.sourceFloor,int(ref.lights.size()),density);
     for(std::size_t i=floorCells.size();i>1;--i)std::swap(floorCells[i-1],floorCells[rng()%i]);
-    for(auto pos:floorCells){
+    // First illuminate the vicinity of relocated structures, then fill
+    // remaining dark paths. Search nearby open cells, not occupied props.
+    std::vector<int> anchored;
+    std::vector<unsigned char> queued(floor.size(),0);
+    for(auto p:lightAnchors)for(int d=1;d<=4;++d)for(int dy=-d;dy<=d;++dy)for(int dx=-d;dx<=d;++dx){
+        if(std::abs(dx)+std::abs(dy)!=d)continue;
+        int x=p.first+dx,y=p.second+dy;
+        if(x<0||y<0||x>=w||y>=h)continue;
+        int i=y*w+x;if(floor[i]&&!queued[i]){queued[i]=1;anchored.push_back(i);}
+    }
+    const int anchorCount=int(anchored.size());
+    anchored.insert(anchored.end(),floorCells.begin(),floorCells.end());
+    for(int candidate=0;candidate<int(anchored.size());++candidate){
+        if(candidate<anchorCount&&int(lamps.size())>=lightTarget*2/3)candidate=anchorCount;
+        if(candidate>=int(anchored.size()))break;
+        int pos=anchored[candidate];
         if(int(lamps.size())>=lightTarget)break;
         int x=pos%w,y=pos/w;
         if(!hro_minimap::playable(collision,x*2,y*2)&&!hro_minimap::playable(collision,x*2+1,y*2+1))continue;
@@ -372,6 +419,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         if(!separated)continue;
         LightSample sample=ref.lights.empty()?LightSample{ref.color,75,1.2f}:ref.lights[rng()%ref.lights.size()];
         lamps.push_back({x,y,sample.range,18,sample.strength,sample.color});
+        if(candidate<anchorCount)++result.anchoredLights;
         auto n=new Node("HRO_light_"+std::to_string(++result.lights),map->rootNode);
         auto c=g->cubes[x][y];
         float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},0.5f,0.5f);

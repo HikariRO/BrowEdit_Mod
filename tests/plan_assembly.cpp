@@ -2,6 +2,12 @@
 #include <cassert>
 int main(){
     using namespace hro_assembly;
+    assert(propTarget(10000,10000,1445,85)==1200);
+    assert(propTarget(5000,10000,1000,80)==400);
+    assert(propTarget(10000,10000,1000,0)==0);
+    assert(lightTarget(10000,10000,156,85)==132);
+    assert(lightTarget(10000,10000,156,0)==0);
+    assert(lightTarget(100000,100,100,100)==180);
     std::vector<Piece> p={{0,0,10,10,0,"crate"},{12,0,20,10,1,"beam"},
         {22,0,32,12,0,"cart"},{100,100,110,110,0,"crate"},
         {12,12,20,20,15,"high"},{500,500,510,510,0,"other"}};
