@@ -12,6 +12,7 @@
 #include <browedit/components/Rsw.h>
 #include <chrono>
 #include "HroPlanScene.h"
+#include "HroPlanRelief.h"
 #include <browedit/util/FileIO.h>
 #include <browedit/Localization.h>
 #include <stb/stb_image.h>
@@ -24,7 +25,8 @@ struct State {
     bool pending=false,dirty=false,architecture=false;
     int seed=12345,rooms=4,passage=3,role=0,brush=3,novelty=65;
     bool useMaterials=true,hasEnvironment=false,decorate=true,localLights=true;
-    int decorationDensity=75;
+    int decorationDensity=85,brightness=135,relief=24;
+    bool organic=true;
     hro_scene::Reference scene;
     decltype(Rsw::light) referenceLight{};
     decltype(Rsw::fog) referenceFog{};
@@ -165,7 +167,7 @@ inline void load(State& s){
 inline void rebuild(State& s){
     const int minSize=s.architecture?32:4;
     s.w=(std::max)(minSize,(std::min)(512,s.w));s.h=(std::max)(minSize,(std::min)(512,s.h));
-    if(s.architecture)s.plan=hro_plan::fromReference(s.reference,s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty);
+    if(s.architecture)s.plan=hro_plan::fromReference(s.reference,s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty,s.organic);
     else if(s.mode==3)s.plan=hro_plan::illustrated(s.raster,s.w,s.h,s.samples);
     else s.plan=hro_plan::convert(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold);
     s.stats=hro_plan::scan(s.plan.gat);s.dirty=false;
@@ -253,7 +255,8 @@ inline void create(BrowEdit* editor,State& s){
     auto floor=[&](int x,int y){return hro_plan::floor(s.plan.gat,x,y);};
     for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x){
         auto c=g->cubes[x][y];bool f=floor(x,y);
-        c->h1=c->h2=c->h3=c->h4=f?0.0f:-float(s.wallHeight);
+        auto z=hro_relief::cell(x,y,unsigned(s.seed),s.architecture?float(s.relief):0.0f,f?0.0f:-float(s.wallHeight));
+        c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];
         c->tileUp=f?tile(g,short(material(floorIds,x,y))):(black>=0?tile(g,short(black)):-1);
         c->tileSide=x+1<s.w&&f!=floor(x+1,y)?tile(g,short(material(wallIds,x,y))):-1;
         c->tileFront=y+1<s.h&&f!=floor(x,y+1)?tile(g,short(material(wallIds,x,y))):-1;
@@ -261,11 +264,13 @@ inline void create(BrowEdit* editor,State& s){
     }
     for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x){
         auto c=gat->cubes[x][y];c->gatType=s.plan.gat.types[std::size_t(y)*gat->width+x];
-        c->h1=c->h2=c->h3=c->h4=floor(x/2,y/2)?0.0f:-float(s.wallHeight);c->calcNormal();
+        auto ground=g->cubes[x/2][y/2];
+        auto z=hro_relief::subcell({ground->h1,ground->h2,ground->h3,ground->h4},x%2,y%2);
+        c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];c->calcNormal();
     }
     if(s.architecture&&(s.decorate||s.localLights)){
         int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-15);
-        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference);
+        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f);
     }
     g->recalculateNormals();map->changed=true;
     auto raw=map.get();
@@ -288,6 +293,8 @@ inline void draw(BrowEdit* editor){
         ImGui::SameLine();
         if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}
         if(ImGui::SliderInt(tr("Room complexity","Complejidad de salas"),&s.rooms,2,5))s.dirty=true;
+        if(ImGui::Checkbox(tr("Organic caverns","Cavernas irregulares"),&s.organic))s.dirty=true;
+        ImGui::SliderInt(tr("Terrain relief","Relieve del terreno"),&s.relief,0,30);
         if(ImGui::SliderInt(tr("Minimum layout difference","Diferencia minima de distribucion"),&s.novelty,55,80,"%d%%"))s.dirty=true;
         if(ImGui::SliderInt(tr("Passage width GND","Anchura pasillos GND"),&s.passage,1,4))s.dirty=true;
     }else{
@@ -422,6 +429,7 @@ inline void draw(BrowEdit* editor){
         ImGui::Checkbox(tr("Place small reference models","Colocar modelos pequenos de referencia"),&s.decorate);
         ImGui::Checkbox(tr("Generate local lights and lightmaps","Generar luces locales y lightmaps"),&s.localLights);
         ImGui::SliderInt(tr("Decoration / lighting density","Densidad decoracion / luces"),&s.decorationDensity,0,100,"%d%%");
+        ImGui::SliderInt(tr("Lightmap brightness","Brillo lightmaps"),&s.brightness,75,180,"%d%%");
         ImGui::Text("%s: %d | %s: %d",tr("Eligible model samples","Muestras de modelos aptos"),int(s.scene.models.size()),
             tr("Point light samples","Muestras de luces puntuales"),int(s.scene.lights.size()));
         if(s.decorate&&s.scene.models.empty())ImGui::TextWrapped("%s",tr("No eligible rendered small models. View the reference before opening this dialog.",

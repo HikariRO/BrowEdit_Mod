@@ -185,7 +185,7 @@ inline int layoutDifference(const hro_minimap::Grid& a,const hro_minimap::Grid& 
 // Independent irregular architecture. Subdivide by varying aspect ratio
 // and random cuts; create rooms of variable size and offset within leaves.
 // Connect sibling subtrees, then selected extra edges for loops.
-inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int density){
+inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int density,bool organic=false){
     if(w<32||h<32||w>512||h>512)throw std::invalid_argument("dungeon dimensions");
     depth=(std::max)(2,(std::min)(5,depth));passage=(std::max)(1,(std::min)(4,passage));
     density=(std::max)(12,(std::min)(78,density));
@@ -203,8 +203,21 @@ inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int
                 if(p.x!=q.x)p.x+=p.x<q.x?1:-1;else p.y+=p.y<q.y?1:-1;
             }
         };
-        Point mid=rng()%2?Point{a.x,b.y}:Point{b.x,a.y};
-        line(a,mid);line(mid,b);
+        if(organic){
+            // Offset middle segment: routes have multiple bends instead of
+            // all being single L-shaped corridors. Every step stays connected.
+            bool horizontal=rng()%2;
+            if(horizontal){
+                int m=(a.x+b.x)/2;
+                line(a,{m,a.y});line({m,a.y},{m,b.y});line({m,b.y},b);
+            }else{
+                int m=(a.y+b.y)/2;
+                line(a,{a.x,m});line({a.x,m},{b.x,m});line({b.x,m},b);
+            }
+        }else{
+            Point mid=rng()%2?Point{a.x,b.y}:Point{b.x,a.y};
+            line(a,mid);line(mid,b);
+        }
     };
     auto split=[&](auto&& self,int x,int y,int rw,int rh,int d)->Point{
         bool vertical=rw*5>rh*7||(rw*7>=rh*5&&rng()%2);
@@ -221,8 +234,21 @@ inline Plan irregularDungeon(int w,int h,unsigned seed,int depth,int passage,int
         int aw=(std::max)(3,(rw-2)*fill/100),ah=(std::max)(3,(rh-2)*fill/100);
         aw=(std::min)(rw-2,aw);ah=(std::min)(rh-2,ah);
         int l=x+1+int(rng()%unsigned(rw-aw-1)),t=y+1+int(rng()%unsigned(rh-ah-1));
-        for(int yy=t;yy<t+ah;++yy)for(int xx=l;xx<l+aw;++xx)carve(xx,yy);
-        Point p{l+aw/2,t+ah/2};rooms.push_back(p);return p;
+        // A rounded, asymmetric chamber with a continuous central spine.
+        // Every row contains the center, so the room cannot fragment.
+        int cx=l+aw/2,cy=t+ah/2;
+        for(int yy=t;yy<t+ah;++yy){
+            int left=l,right=l+aw-1;
+            if(organic&&aw>=7&&ah>=7){
+                float v=(2.0f*(yy-t)+1)/ah-1;
+                float shape=std::sqrt((std::max)(0.0f,1-v*v));
+                int inset=int((1-shape)*aw*0.42f);
+                left=(std::min)(cx,l+inset+int(rng()%3));
+                right=(std::max)(cx,l+aw-1-inset-int(rng()%3));
+            }
+            for(int xx=left;xx<=right;++xx)carve(xx,yy);
+        }
+        Point p{cx,cy};rooms.push_back(p);return p;
     };
     split(split,1,1,w-2,h-2,depth);
     for(std::size_t i=0;i<rooms.size();++i)if(rooms.size()>2&&rng()%100<45){
@@ -244,12 +270,12 @@ inline int densityPercent(const hro_minimap::Grid& g){
     for(int y=0;y<g.h-1;++y)for(int x=0;x<g.w-1;++x)n+=hro_minimap::playable(g,x,y);
     return int(100LL*n/(std::size_t(g.w-1)*(g.h-1)));
 }
-inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed,int depth,int passage,int minimum){
+inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed,int depth,int passage,int minimum,bool organic=false){
     const int density=hro_minimap::valid(ref)?densityPercent(ref):35;
     Plan best;int bestScore=-1000000;
     for(unsigned i=0;i<16;++i){
         auto p=irregularDungeon(w,h,seed+0x9e3779b9u*i,depth,passage,
-            density-12+int(i%5)*5);
+            density-12+int(i%5)*5+(organic?8:0),organic);
         int delta=hro_minimap::valid(ref)?layoutDifference(ref,p.gat):100;
         int error=std::abs(densityPercent(p.gat)-density);
         // Prefer candidates satisfying both novelty and coverage, not just

@@ -13,14 +13,20 @@ replace('hotkeyMenuItem(i18n::tr("Open"), HotkeyAction::Global_Load);',
             hro_plan_ui::open(this);
         if (ImGui::MenuItem(i18n::spanish?"Generar mapa nuevo desde abierto...":"Generate new map from open map...",nullptr,false,activeMapView!=nullptr))
             hro_plan_ui::open(this,true);''')
-for label in ("Remake current map...","Save as ","Export to folder","Export mapdata for lightmapping"):
+# Remove the old remake entry and its setup block. The historical patch
+# remains for upstream compatibility; no user-facing conservative action.
+start=s.index('if (activeMapView && ImGui::MenuItem(i18n::tr("Remake current map...")))')
+end=s.index('if(activeMapView)\n\t\t\thotkeyMenuItem(i18n::tr("Save ")',start)
+block=s[start:end]
+if block.count("ImGui::MenuItem(")!=1 or "hotkeyMenuItem(" in block:
+    raise RuntimeError("Unexpected conservative remake menu block")
+s=s[:start]+s[end:]
+for label in ("Save as ","Export to folder","Export mapdata for lightmapping"):
     replace(f'if (activeMapView && ImGui::MenuItem(i18n::tr("{label}")))',
             f'if (ImGui::MenuItem(i18n::tr("{label}"),nullptr,false,activeMapView!=nullptr))')
 replace('if(activeMapView)\n\t\t\thotkeyMenuItem(i18n::tr("Save ") + activeMapView->map->name, HotkeyAction::Global_Save);',
 '''if(activeMapView)
             hotkeyMenuItem(i18n::tr("Save ") + activeMapView->map->name, HotkeyAction::Global_Save);
         else ImGui::MenuItem(i18n::spanish?"Guardar":"Save","Ctrl+S",false,false);''')
-replace('ImGui::MenuItem(i18n::tr("Remake current map..."),nullptr,false,activeMapView!=nullptr)',
-        'ImGui::MenuItem(i18n::spanish?"Remodelacion conservadora...":"Conservative remake...",nullptr,false,activeMapView!=nullptr)')
 replace('hro_minimap_ui::draw();','hro_minimap_ui::draw(); hro_plan_ui::draw(this);')
 p.write_text(s,encoding="utf-8")

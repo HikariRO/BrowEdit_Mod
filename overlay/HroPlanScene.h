@@ -1,5 +1,6 @@
 #pragma once
 #include "HroPlanAmbientCore.h"
+#include "HroPlanRelief.h"
 #include <browedit/components/RsmRenderer.h>
 #include <browedit/components/BillboardRenderer.h>
 #include <map>
@@ -76,7 +77,7 @@ inline Reference capture(Map* map){
 struct Result {int models=0,lights=0,blocked=0,lightmaps=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
-        const hro_minimap::Grid& original){
+        const hro_minimap::Grid& original,float brightness=1.0f){
     Result result;auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
     auto collision=layout;const int w=g->width,h=g->height;
     std::mt19937 rng(seed^0x4af39c21u);
@@ -87,8 +88,8 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     }
     for(int y=0;y<layout.h-1;++y)for(int x=0;x<layout.w-1;++x)
         if(hro_minimap::playable(layout,x,y))positions.push_back(y*layout.w+x);
-    int target=(std::min)(120,int(floorCells.size())*density/2200);
-    int budget=int(positions.size()/25); // at most 4% of floor GAT
+    int target=(std::min)(180,int(floorCells.size())*density/1600);
+    int budget=int(positions.size()/20); // at most 5% of floor GAT
     if(minCoverage>0){
         int minCells=int((std::size_t(layout.w-1)*(layout.h-1)*minCoverage+99)/100);
         budget=(std::min)(budget,(std::max)(0,int(positions.size())-minCells));
@@ -99,6 +100,15 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         for(int attempt=0;attempt<target*100&&int(pending.size())<target&&budget>0;++attempt){
             auto& m=ref.models[rng()%ref.models.size()];
             int pos=positions[rng()%positions.size()],x=pos%layout.w,y=pos/layout.w;
+            // Avoid props that would visibly float or sink on sloped ground.
+            if(x-m.radius<0||y-m.radius<0||x+m.radius>=gat->width||y+m.radius>=gat->height)continue;
+            float lo=1e9f,hi=-1e9f;
+            for(int yy=y-m.radius;yy<=y+m.radius;++yy)for(int xx=x-m.radius;xx<=x+m.radius;++xx){
+                auto c=gat->cubes[xx][yy];
+                lo=(std::min)({lo,c->h1,c->h2,c->h3,c->h4});
+                hi=(std::max)({hi,c->h1,c->h2,c->h3,c->h4});
+            }
+            if(hi-lo>5)continue;
             int blocked=hro_ambient::reserveSquare(collision,x,y,m.radius,budget);
             if(!blocked)continue;
             pending.push_back({&m,x,y});budget-=blocked;result.blocked+=blocked;
@@ -111,7 +121,9 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         }
         for(const auto& p:pending){
             auto data=p.sample->components;
-            data[0]["position"]=glm::vec3(p.x*5+2.5f-5*w,p.sample->bottomOffset,p.y*5+2.5f-5*h);
+            auto c=g->cubes[p.x/2][p.y/2];
+            float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},(p.x%2+0.5f)*0.5f,(p.y%2+0.5f)*0.5f);
+            data[0]["position"]=glm::vec3(p.x*5+2.5f-5*w,p.sample->bottomOffset+height,p.y*5+2.5f-5*h);
             auto n=new Node("HRO_prop_"+std::to_string(++result.models),map->rootNode);
             n->addComponentsFromJson(data);
             if(auto m=n->getComponent<RswModel>())m->objectName=p.sample->objectName;
@@ -134,13 +146,21 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         LightSample sample=ref.lights.empty()?LightSample{ref.color,75,1.2f}:ref.lights[rng()%ref.lights.size()];
         lamps.push_back({x,y,sample.range,18,sample.strength,sample.color});
         auto n=new Node("HRO_light_"+std::to_string(++result.lights),map->rootNode);
-        auto o=new RswObject();o->position=glm::vec3(x*10+5-5*w,-18,y*10+5-5*h);n->addComponent(o);
+        auto c=g->cubes[x][y];
+        float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},0.5f,0.5f);
+        auto o=new RswObject();o->position=glm::vec3(x*10+5-5*w,height-18,y*10+5-5*h);n->addComponent(o);
         auto l=new RswLight();l->color=glm::vec3(sample.color[0],sample.color[1],sample.color[2]);
         l->range=sample.range;l->intensity=sample.strength;l->affectShadowMap=true;
         n->addComponent(l);n->addComponent(new BillboardRenderer("data\\light.png","data\\light_selected.png"));
         n->addComponent(new CubeCollider(5));
     }
     auto field=hro_ambient::lightField(floor,w,h,lamps,ref.ambient);
+    // Lift dark baked floors without touching the black outside terrain.
+    for(std::size_t i=0;i<field.size();++i)if(floor[i]){
+        auto& z=field[i];
+        z[0]=hro_ambient::clamp(z[0]*brightness,0,1);
+        for(int k=1;k<4;++k)z[k]=hro_ambient::clamp(z[k]*brightness+0.035f*brightness*ref.color[k-1],0,1);
+    }
     auto isFloor=[&](int x,int y){return x>=0&&y>=0&&x<w&&y<h&&floor[std::size_t(y)*w+x]!=0;};
     auto center=[&](int x,int y){return field[std::size_t(y)*w+x];};
     auto corner=[&](int x,int y,int vx,int vy){
