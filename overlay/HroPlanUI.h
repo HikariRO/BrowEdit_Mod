@@ -293,6 +293,11 @@ inline void create(BrowEdit* editor,State& s){
         if(ids.size()<2||hash%100<75)return ids[0];
         return ids[1+(hash/100)%(ids.size()-1)];
     };
+    int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-(s.organic?6:15));
+    auto structures=hro_scene::prepare(s.scene,s.plan.gat,s.w,s.h,unsigned(s.seed),
+        s.architecture?float(s.relief):0.0f,s.architecture?s.decorationDensity:0,
+        s.architecture&&s.linearModels?s.linearSample:-1,s.architecture&&s.assemblies,
+        minimum,s.novelty,s.reference);
     auto floor=[&](int x,int y){return hro_plan::floor(s.plan.gat,x,y);};
     bool banksEnabled=s.architecture&&s.rockBanks;
     std::vector<int> rockIds;
@@ -313,6 +318,7 @@ inline void create(BrowEdit* editor,State& s){
         rockMask[std::size_t(y)*s.w+x]=rocky;
         auto z=banksEnabled?banks.cell(x,y,unsigned(s.seed),float(s.relief),float(s.bankRise)):
             hro_relief::cell(x,y,unsigned(s.seed),s.architecture?float(s.relief):0.0f,f?0.0f:-float(s.wallHeight));
+        if(s.architecture)z=structures.pads.apply(x,y,z);
         c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];
         c->tileUp=f?tile(g,short(material(floorIds,x,y))):rocky?tile(g,short(material(rockIds,x,y))):
             (black>=0?tile(g,short(black)):-1);
@@ -329,13 +335,18 @@ inline void create(BrowEdit* editor,State& s){
         c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];c->calcNormal();
     }
     if(s.architecture&&(s.decorate||s.localLights||s.assemblies||(s.linearModels&&s.linearSample>=0))){
-        int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-(s.organic?6:15));
-        auto result=hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1,s.assemblies);
+        auto result=hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1,s.assemblies,structures);
         s.report=std::string(tr("Reference: ","Referencia: "))+s.referenceName+"\n"+
             tr("Rail-named source objects: ","Objetos ferroviarios en origen: ")+std::to_string(s.scene.railObjects)+"\n"+
             tr("Eligible linear variants: ","Variantes lineales aptas: ")+std::to_string(s.scene.linear.size())+"\n"+
             tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
             tr("Rail variants tested / longest run: ","Variantes probadas / tramo maximo: ")+std::to_string(result.railVariants)+" / "+std::to_string(result.longestRail)+"\n"+
+            tr("Longest run before terrain: ","Tramo maximo antes del relieve: ")+std::to_string(structures.maxBeforeRelief)+"\n"+
+            tr("Reserved rail / assembly pads: ","Plataformas reservadas vias / conjuntos: ")+std::to_string(structures.rails.size())+" / "+std::to_string(structures.groups.size())+"\n"+
+            tr("Rejected checks space / relief / collision: ","Comprobaciones rechazadas espacio / relieve / colision: ")+std::to_string(structures.spaceReject)+" / "+std::to_string(structures.padReject)+" / "+std::to_string(structures.reserveReject)+"\n"+
+            tr("Recognized source carts / supports: ","Vagonetas / soportes reconocidos en origen: ")+std::to_string(s.scene.sourceCarts)+" / "+std::to_string(s.scene.sourceSupports)+"\n"+
+            tr("Eligible carts / supports: ","Vagonetas / soportes aptos: ")+std::to_string(s.scene.eligibleCarts)+" / "+std::to_string(s.scene.eligibleSupports)+"\n"+
+            tr("Nearby source pair checks: ","Pares cercanos comprobados en origen: ")+std::to_string(s.scene.nearAttachments)+"\n"+
             tr("Learned rail associations: ","Asociaciones ferroviarias aprendidas: ")+std::to_string(result.learnedAttachments)+"\n"+
             tr("Rail carts / supports: ","Vagonetas / soportes asociados: ")+std::to_string(result.railCarts)+" / "+std::to_string(result.railSupports)+"\n"+
             tr("Assemblies placed / detected: ","Conjuntos colocados / detectados: ")+std::to_string(result.groups)+" / "+std::to_string(s.scene.groups.size())+"\n"+
@@ -372,8 +383,8 @@ inline void draw(BrowEdit* editor){
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
     if(s.architecture){
         ImGui::Text("%s: %s",tr("Reference","Referencia"),s.referenceName.c_str());
-        ImGui::TextWrapped("%s",tr("New layout, reference materials, newly placed props and local lights. Experimental straight structures; bridges pending.",
-            "Distribucion nueva, materiales de referencia, decoracion y luces locales nuevas. Tramos lineales experimentales; puentes pendientes."));
+        ImGui::TextWrapped("%s",tr("New layout, reference materials and structural pads planned before terrain. Experimental straight structures; bridges pending.",
+            "Distribucion nueva, materiales de referencia y plataformas estructurales planificadas antes del terreno. Tramos rectos experimentales; puentes pendientes."));
         if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
         ImGui::SameLine();
         if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}

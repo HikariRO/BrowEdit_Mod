@@ -4,6 +4,20 @@
 #include <cmath>
 int main(){
     using namespace hro_relief;
+    Pads pads(40,40,42,24);float level=0;
+    assert(pads.add(8,10,19,12,level));
+    for(int y=10;y<12;++y)for(int x=8;x<19;++x){
+        auto z=pads.apply(x,y,cell(x,y,42,24));
+        for(float h:z)assert(std::abs(h-level)<0.0001f);
+        auto a=subcell(z,0,0);for(float h:a)assert(std::abs(h-level)<0.0001f);
+    }
+    float other=0;assert(!pads.add(18,11,22,14,other));
+    assert(pads.add(22,20,25,24,other));
+    for(int y=0;y<39;++y)for(int x=0;x<39;++x){
+        auto a=pads.apply(x,y,cell(x,y,42,24)),b=pads.apply(x+1,y,cell(x+1,y,42,24)),
+             c=pads.apply(x,y+1,cell(x,y+1,42,24));
+        assert(a[1]==b[0]&&a[3]==b[2]&&a[2]==c[0]&&a[3]==c[1]);
+    }
     for(unsigned seed:{0u,42u,999u})for(int y=0;y<40;++y)for(int x=0;x<40;++x){
         auto a=cell(x,y,seed,30),b=cell(x+1,y,seed,30),c=cell(x,y+1,seed,30);
         assert(a[1]==b[0]&&a[3]==b[2]&&a[2]==c[0]&&a[3]==c[1]);
