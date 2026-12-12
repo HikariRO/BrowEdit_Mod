@@ -23,6 +23,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y libwebp-dev
       - name: Test WebP decoding, transparency and invalid files
         run: g++ -std=c++20 -Wall -Wextra -pedantic tests/plan_webp.cpp -lwebp -o /tmp/plan_webp && /tmp/plan_webp
+      - name: Test decoration collision reservation and local light field
+        run: g++ -std=c++20 -Wall -Wextra -pedantic tests/plan_ambient.cpp -o /tmp/plan_ambient && /tmp/plan_ambient
       - name: Test image plan classification and GAT roundtrip
         run: g++ -std=c++20 -Wall -Wextra -pedantic tests/plan_core.cpp -o /tmp/plan_core && /tmp/plan_core
       - name: Test map validation core
@@ -183,7 +185,7 @@ jobs:
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 693'
+        run: Set-Content -Path Version.h -Value '#define VERSION 694'
 
       - name: Build
         working-directory: source
@@ -199,7 +201,7 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.693`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.694`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
@@ -210,8 +212,8 @@ jobs:
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.693.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.693-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.694.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.694-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -236,10 +238,10 @@ jobs:
         with:
           name: release-candidate
           path: |
-            HikariRO-BrowEdit-Mod-v3.693.zip
-            HikariRO-BrowEdit-Mod-v3.693-update.zip
-            HikariRO-BrowEdit-Mod-v3.693.zip.sha256
-            HikariRO-BrowEdit-Mod-v3.693-update.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.694.zip
+            HikariRO-BrowEdit-Mod-v3.694-update.zip
+            HikariRO-BrowEdit-Mod-v3.694.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.694-update.zip.sha256
           if-no-files-found: error
 
   security-scan:
@@ -288,7 +290,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="v3.693"
+          tag="v3.694"
           archive="HikariRO-BrowEdit-Mod-$tag.zip"
           update="HikariRO-BrowEdit-Mod-$tag-update.zip"
           (cd candidate && sha256sum --check ../reports/VERIFIED-SHA256.txt)

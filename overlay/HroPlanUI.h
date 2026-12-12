@@ -11,6 +11,7 @@
 #include <browedit/components/Gat.h>
 #include <browedit/components/Rsw.h>
 #include <chrono>
+#include "HroPlanScene.h"
 #include <browedit/util/FileIO.h>
 #include <browedit/Localization.h>
 #include <stb/stb_image.h>
@@ -22,7 +23,9 @@ inline const char* tr(const char* en,const char* es){return i18n::spanish?es:en;
 struct State {
     bool pending=false,dirty=false,architecture=false;
     int seed=12345,rooms=4,passage=3,role=0,brush=3,novelty=65;
-    bool useMaterials=true,hasEnvironment=false;
+    bool useMaterials=true,hasEnvironment=false,decorate=true,localLights=true;
+    int decorationDensity=75;
+    hro_scene::Reference scene;
     decltype(Rsw::light) referenceLight{};
     decltype(Rsw::fog) referenceFog{};
     std::vector<std::string> floors, walls;
@@ -47,6 +50,7 @@ inline void open(BrowEdit* editor,bool architecture=false){
     if(editor->activeMapView){
         auto map=editor->activeMapView->map;
         s.referenceName=map->name;
+        if(architecture)s.scene=hro_scene::capture(map);
         if(auto rsw=map->rootNode->getComponent<Rsw>()){
             s.referenceLight=rsw->light;s.referenceFog=rsw->fog;s.hasEnvironment=true;
         }
@@ -223,8 +227,8 @@ inline void create(BrowEdit* editor,State& s){
     if(s.hasEnvironment&&s.useMaterials){
         auto rsw=map->rootNode->getComponent<Rsw>();rsw->light=s.referenceLight;rsw->fog=s.referenceFog;
     }
-    // Only material names and environmental parameters are reused.
-    // No original geometry, lightmaps, or object coordinates are copied.
+    // Reuse material names and environmental parameters, not source geometry.
+    // Local props and lamps are placed independently after geometry generation.
     auto addTexture=[&](const std::string& f){
         for(int i=0;i<int(g->textures.size());++i)if(g->textures[i]->file==f)return i;
         g->textures.push_back(new Gnd::Texture("",f));return int(g->textures.size())-1;
@@ -259,6 +263,10 @@ inline void create(BrowEdit* editor,State& s){
         auto c=gat->cubes[x][y];c->gatType=s.plan.gat.types[std::size_t(y)*gat->width+x];
         c->h1=c->h2=c->h3=c->h4=floor(x/2,y/2)?0.0f:-float(s.wallHeight);c->calcNormal();
     }
+    if(s.architecture&&(s.decorate||s.localLights)){
+        int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-15);
+        hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference);
+    }
     g->recalculateNormals();map->changed=true;
     auto raw=map.get();
     editor->mapViews.push_back(MapView(raw,root+".rsw#0"));
@@ -274,8 +282,8 @@ inline void draw(BrowEdit* editor){
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
     if(s.architecture){
         ImGui::Text("%s: %s",tr("Reference","Referencia"),s.referenceName.c_str());
-        ImGui::TextWrapped("%s",tr("Independent irregular layout. Reference materials and global lighting; no copied geometry or models.",
-            "Distribucion irregular nueva. Materiales e iluminacion global de referencia; sin copiar geometria ni modelos."));
+        ImGui::TextWrapped("%s",tr("New layout, reference materials, newly placed props and local lights. Large structures and rails are not generated yet.",
+            "Distribucion nueva, materiales de referencia, decoracion y luces locales nuevas. Estructuras grandes y vias aun pendientes."));
         if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
         ImGui::SameLine();
         if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}
@@ -409,6 +417,18 @@ inline void draw(BrowEdit* editor){
         ImGui::Text("%s: %d | %s: %d | %s: %d",tr("Walkable","Transitables"),s.stats.cells,tr("Regions","Regiones"),s.stats.regions,tr("Unknown","Desconocidos"),s.plan.unknown);
     }
     if(s.hasEnvironment)ImGui::Checkbox(tr("Reuse reference materials and global lighting","Reutilizar materiales e iluminacion global de referencia"),&s.useMaterials);
+    if(s.architecture){
+        ImGui::Separator();
+        ImGui::Checkbox(tr("Place small reference models","Colocar modelos pequenos de referencia"),&s.decorate);
+        ImGui::Checkbox(tr("Generate local lights and lightmaps","Generar luces locales y lightmaps"),&s.localLights);
+        ImGui::SliderInt(tr("Decoration / lighting density","Densidad decoracion / luces"),&s.decorationDensity,0,100,"%d%%");
+        ImGui::Text("%s: %d | %s: %d",tr("Eligible model samples","Muestras de modelos aptos"),int(s.scene.models.size()),
+            tr("Point light samples","Muestras de luces puntuales"),int(s.scene.lights.size()));
+        if(s.decorate&&s.scene.models.empty())ImGui::TextWrapped("%s",tr("No eligible rendered small models. View the reference before opening this dialog.",
+            "No hay modelos pequenos renderizados aptos. Visualiza la referencia antes de abrir este dialogo."));
+        ImGui::TextWrapped("%s",tr("Props reserve collision with a walkable detour. Initial lightmaps are approximate, not a full shadow bake.",
+            "La decoracion reserva colision con un rodeo transitable. Lightmaps iniciales aproximados, no un calculo completo de sombras."));
+    }
     ImGui::SliderInt(tr("Wall height","Altura pared"),&s.wallHeight,10,100);
     if(ImGui::Button(tr("List game textures","Listar texturas del juego")))try{loadTextures(s);}catch(const std::exception& e){s.message=e.what();}
     ImGui::InputText(tr("Texture filter","Filtro de texturas"),s.filter,sizeof(s.filter));
