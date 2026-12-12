@@ -335,6 +335,9 @@ inline void create(BrowEdit* editor,State& s){
             tr("Rail-named source objects: ","Objetos ferroviarios en origen: ")+std::to_string(s.scene.railObjects)+"\n"+
             tr("Eligible linear variants: ","Variantes lineales aptas: ")+std::to_string(s.scene.linear.size())+"\n"+
             tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
+            tr("Rail variants tested / longest run: ","Variantes probadas / tramo maximo: ")+std::to_string(result.railVariants)+" / "+std::to_string(result.longestRail)+"\n"+
+            tr("Learned rail associations: ","Asociaciones ferroviarias aprendidas: ")+std::to_string(result.learnedAttachments)+"\n"+
+            tr("Rail carts / supports: ","Vagonetas / soportes asociados: ")+std::to_string(result.railCarts)+" / "+std::to_string(result.railSupports)+"\n"+
             tr("Assemblies placed / detected: ","Conjuntos colocados / detectados: ")+std::to_string(result.groups)+" / "+std::to_string(s.scene.groups.size())+"\n"+
             tr("Models / lights: ","Modelos / luces: ")+std::to_string(result.models)+" / "+std::to_string(result.lights)+"\n"+
             tr("Source models / learned props: ","Modelos origen / accesorios aprendidos: ")+std::to_string(s.scene.sourceModels)+" / "+std::to_string(s.scene.models.size())+"\n"+

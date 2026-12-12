@@ -47,6 +47,22 @@ inline bool supportName(const std::string& s){
         s.find("\xb9\xf6\xc6\xc0\xb8\xf1")!=std::string::npos||
         s.find("\xc2\xb9\xc3\xb6\xc3\x86\xc3\x80\xc2\xb8\xc3\xb1")!=std::string::npos;
 }
+// Roles are suggestions only. Actual association is learned from
+// source positions; names alone never authorize overlapping a track.
+inline int railRole(std::string s){
+    for(auto& c:s)if(c>='A'&&c<='Z')c=char(c+32);
+    auto slash=s.find_last_of("/\\");s=s.substr(slash==std::string::npos?0:slash+1);
+    if(supportName(s)||s.find("rail_support")!=std::string::npos||
+       s.find("track_support")!=std::string::npos)return 2;
+    if(s.find("cart")!=std::string::npos||s.find("trolley")!=std::string::npos||
+       s.find("광차")!=std::string::npos||s.find("\xb1\xa4\xc2\xf7")!=std::string::npos||
+       s.find("\xc2\xb1\xc2\xa4\xc3\x82\xc3\xb7")!=std::string::npos||
+       s.find("수레")!=std::string::npos||s.find("\xbc\xf6\xb7\xb9")!=std::string::npos||
+       s.find("\xc2\xbc\xc3\xb6\xc2\xb7\xc2\xb9")!=std::string::npos||
+       s.find("카트")!=std::string::npos||s.find("\xc4\xab\xc6\xae")!=std::string::npos||
+       s.find("\xc3\x84\xc2\xab\xc3\x86\xc2\xae")!=std::string::npos)return 1;
+    return 0;
+}
 struct RepeatPoint{
     std::string asset;
     float x,y,z,rotation,sx,sy,sz;
@@ -82,6 +98,13 @@ inline Pitch repeatPitch(const std::vector<RepeatPoint>& points,const RepeatPoin
     if(best.evidence<4)return {};
     return best;
 }
+// Match an observed instance to the exact orientation and scale of the
+// template. No synthetic rotations of mirrored or asymmetric meshes.
+inline bool sameVariant(const RepeatPoint& a,const RepeatPoint& b){
+    return a.asset==b.asset&&std::abs(std::remainder(a.rotation-b.rotation,360.0f))<1.0f&&
+        std::abs(a.sx-b.sx)<0.035f&&std::abs(a.sy-b.sy)<0.035f&&std::abs(a.sz-b.sz)<0.035f;
+}
+inline bool adjacentRailHeight(float a,float b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.0f;}
 struct Rect {int x0,y0,x1,y1;};
 inline Rect footprint(float x,float y,float halfX,float halfY,float margin=0){
     return {int(std::floor((x-halfX-margin)/5)),int(std::floor((y-halfY-margin)/5)),
@@ -97,6 +120,22 @@ inline bool clear(const hro_minimap::Grid& g,Rect r,const std::vector<unsigned c
 }
 inline void mark(const hro_minimap::Grid& g,Rect r,std::vector<unsigned char>& used){
     for(int y=r.y0;y<=r.y1;++y)for(int x=r.x0;x<=r.x1;++x)used[std::size_t(y)*g.w+x]=1;
+}
+// A single piece can follow a local plateau. Neighboring pieces must
+// have almost the same elevation, rather than forcing the whole run to
+// share the extrema of one large bounding rectangle.
+struct TrackCell {float x,y,height;Rect rect;};
+template<class Sample>
+inline std::vector<TrackCell> trackRun(float x,float y,float pitch,bool alongX,int cap,Sample sample){
+    std::vector<TrackCell> run;
+    if(!std::isfinite(pitch)||pitch<=0||cap<=0)return run;
+    for(int k=0;k<cap;++k){
+        TrackCell p{};
+        if(!sample(x+(alongX?k*pitch:0),y+(alongX?0:k*pitch),p)||
+           !std::isfinite(p.height)||(!run.empty()&&!adjacentRailHeight(run.back().height,p.height)))break;
+        run.push_back(p);
+    }
+    return run;
 }
 inline bool fits(const hro_minimap::Grid& g,int x,int y,int radius,const std::vector<unsigned char>& used){
     if(x-radius<0||y-radius<0||x+radius>=g.w||y+radius>=g.h)return false;

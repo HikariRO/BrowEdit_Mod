@@ -7,6 +7,9 @@ int main(){
     assert(trackName(raw)&&trackName(latin)&&straightTrackName(raw)&&straightTrackName(latin));
     assert(trackName("mine_레일03.rsm")&&!straightTrackName("mine_레일03.rsm"));
     assert(straightTrackName("rail01.rsm")&&!trackName("rail_cart.rsm"));
+    assert(railRole("mine_\xb1\xa4\xc2\xf7.rsm")==1);
+    assert(railRole("mine_\xb9\xf6\xc6\xc0\xb8\xf1.rsm")==2);
+    assert(railRole("crate.rsm")==0);
     assert(supportName("mine_\xb9\xf6\xc6\xc0\xb8\xf1.rsm"));
     std::vector<RepeatPoint> p;
     for(int i=0;i<8;++i)p.push_back({raw,22.0f*i,4,0,90,1.5f,1.5f,1.5f});
@@ -15,4 +18,16 @@ int main(){
     assert(pitch.evidence>=4&&std::abs(pitch.step-22)<0.1f);
     assert(repeatPitch(p,p[0],false,23).evidence==0);
     assert(repeatPitch({p[0],p[1]},p[0],true,23).evidence==0);
+    assert(sameVariant(p[0],p[1])&&!sameVariant(p[0],p[8]));
+    auto mirrored=p[0];mirrored.sx=-mirrored.sx;assert(!sameVariant(p[0],mirrored));
+    auto sample=[](float x,float y,TrackCell& out){
+        if(x>60)return false;
+        out={x,y,x/20,{0,0,1,1}};return true;
+    };
+    auto run=trackRun(0,0,10,true,18,sample);
+    assert(run.size()==7&&run.back().height==3);
+    assert(trackRun(0,0,30,true,18,sample).size()==1);
+    assert(trackRun(0,0,0,true,18,sample).empty());
+    auto blocked=[](float,float,TrackCell&){return false;};
+    assert(trackRun(0,0,10,true,18,blocked).empty());
 }
