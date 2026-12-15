@@ -104,6 +104,51 @@ inline bool sameVariant(const RepeatPoint& a,const RepeatPoint& b){
     return a.asset==b.asset&&std::abs(std::remainder(a.rotation-b.rotation,360.0f))<1.0f&&
         std::abs(a.sx-b.sx)<0.035f&&std::abs(a.sy-b.sy)<0.035f&&std::abs(a.sz-b.sz)<0.035f;
 }
+// End profiles are sampled from transformed mesh vertices, not from
+// the bounding box alone. A straight repeating piece needs matching
+// geometry at both ends; a small amount of numerical/model tolerance
+// is allowed. No scaling, arbitrary rotations or synthetic curves.
+struct MeshPoint {float x,y,z;};
+struct RailEnds {float length=0;bool compatible=false;};
+inline RailEnds railEnds(const std::vector<MeshPoint>& points,bool alongX){
+    if(points.size()<4)return {};
+    float lo=1e9f,hi=-1e9f;
+    auto u=[&](MeshPoint p){return alongX?p.x:p.z;};
+    auto v=[&](MeshPoint p){return alongX?p.z:p.x;};
+    for(auto p:points){
+        if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return {};
+        lo=(std::min)(lo,u(p));hi=(std::max)(hi,u(p));
+    }
+    float span=hi-lo;if(span<4||span>120)return {};
+    float band=(std::min)(2.0f,span*0.12f);
+    std::vector<MeshPoint> first,last;
+    for(auto p:points){
+        if(u(p)-lo<=band&&first.size()<512)first.push_back(p);
+        if(hi-u(p)<=band&&last.size()<512)last.push_back(p);
+    }
+    if(first.size()<2||last.size()<2)return {span,false};
+    // Compare the cross-section, with depth measured inward from each
+    // end. Opposite endpoints of the longitudinal rails should coincide.
+    auto count=[&](const std::vector<MeshPoint>& a,const std::vector<MeshPoint>& b){
+        int hits=0;
+        for(auto p:a)for(auto q:b){
+            float d=v(p)-v(q),h=p.y-q.y;
+            if(d*d+h*h<=1.0f){++hits;break;}
+        }
+        return hits;
+    };
+    return {span,count(first,last)*100>=int(first.size())*65&&
+                 count(last,first)*100>=int(last.size())*65};
+}
+inline float connectedPitch(float observed,RailEnds ends){
+    if(!ends.compatible||!std::isfinite(observed)||observed<=0||ends.length<=0)return 0;
+    // Keep source spacing when it already joins. Otherwise correct a
+    // small measured mismatch, not a completely different repeat pattern.
+    float gap=observed-ends.length;
+    if(std::abs(gap)<=0.25f)return observed;
+    if(std::abs(gap)<=(std::min)(3.0f,ends.length*0.12f))return ends.length;
+    return 0;
+}
 inline bool adjacentRailHeight(float a,float b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.0f;}
 struct Rect {int x0,y0,x1,y1;};
 inline Rect footprint(float x,float y,float halfX,float halfY,float margin=0){

@@ -341,12 +341,15 @@ inline void create(BrowEdit* editor,State& s){
             tr("Eligible linear variants: ","Variantes lineales aptas: ")+std::to_string(s.scene.linear.size())+"\n"+
             tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
             tr("Rail variants tested / longest run: ","Variantes probadas / tramo maximo: ")+std::to_string(result.railVariants)+" / "+std::to_string(result.longestRail)+"\n"+
+            tr("Measured rail meshes / verified variants / corrected pitch: ","Mallas ferroviarias medidas / variantes verificadas / pasos corregidos: ")+std::to_string(s.scene.measuredRails)+" / "+std::to_string(s.scene.verifiedVariants)+" / "+std::to_string(s.scene.adjustedPitch)+"\n"+
             tr("Longest run before terrain: ","Tramo maximo antes del relieve: ")+std::to_string(structures.maxBeforeRelief)+"\n"+
             tr("Reserved rail / assembly pads: ","Plataformas reservadas vias / conjuntos: ")+std::to_string(structures.rails.size())+" / "+std::to_string(structures.groups.size())+"\n"+
             tr("Rejected checks space / relief / collision: ","Comprobaciones rechazadas espacio / relieve / colision: ")+std::to_string(structures.spaceReject)+" / "+std::to_string(structures.padReject)+" / "+std::to_string(structures.reserveReject)+"\n"+
             tr("Recognized source carts / supports: ","Vagonetas / soportes reconocidos en origen: ")+std::to_string(s.scene.sourceCarts)+" / "+std::to_string(s.scene.sourceSupports)+"\n"+
             tr("Eligible carts / supports: ","Vagonetas / soportes aptos: ")+std::to_string(s.scene.eligibleCarts)+" / "+std::to_string(s.scene.eligibleSupports)+"\n"+
             tr("Nearby source pair checks: ","Pares cercanos comprobados en origen: ")+std::to_string(s.scene.nearAttachments)+"\n"+
+            tr("Rail accessory mesh samples / height rejects / blocking associations: ","Muestras de accesorios / rechazos altura origen / asociaciones bloqueantes: ")+std::to_string(s.scene.attachmentModels.size())+" / "+std::to_string(s.scene.attachmentHeightReject)+" / "+std::to_string(s.scene.attachmentBlocked)+"\n"+
+            tr("Attachment placement rejects space / ground / collision: ","Rechazos accesorios espacio / suelo / colision: ")+std::to_string(result.attachmentSpaceReject)+" / "+std::to_string(result.attachmentGroundReject)+" / "+std::to_string(result.attachmentCollisionReject)+"\n"+
             tr("Learned rail associations: ","Asociaciones ferroviarias aprendidas: ")+std::to_string(result.learnedAttachments)+"\n"+
             tr("Rail carts / supports: ","Vagonetas / soportes asociados: ")+std::to_string(result.railCarts)+" / "+std::to_string(result.railSupports)+"\n"+
             tr("Assemblies placed / detected: ","Conjuntos colocados / detectados: ")+std::to_string(result.groups)+" / "+std::to_string(s.scene.groups.size())+"\n"+

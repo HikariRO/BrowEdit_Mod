@@ -30,6 +30,8 @@ struct LinearSample {
     hro_style::RepeatPoint source;
     float pitch=0;
     int evidence=0;
+    hro_style::RailEnds ends;
+    float observedPitch=0;
 };
 struct RailAttachment {int model;float dx,dy,dz;};
 struct LightSample {std::array<float,3> color;float range,strength;};
@@ -42,10 +44,34 @@ struct Reference {
     int suggestedLinear=-1,railObjects=0;
     std::vector<LightSample> lights;
     int sourceFloor=0,sourceModels=0,sourceCarts=0,sourceSupports=0,eligibleCarts=0,eligibleSupports=0,nearAttachments=0;
+    int measuredRails=0,verifiedVariants=0,adjustedPitch=0,attachmentHeightReject=0,attachmentBlocked=0;
+    std::vector<ModelSample> attachmentModels;
     std::array<float,3> color{0.85f,0.78f,0.68f};
     float ambient=0.4f;
 };
 inline bool finite(glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
+// Match the original renderer: matrixCache * per-mesh render matrix.
+// Read face vertices (not the transformed corners of the broad AABB).
+inline std::vector<hro_style::MeshPoint> renderedPoints(Rsm* rsm,RsmRenderer* renderer){
+    std::vector<hro_style::MeshPoint> points;
+    bool valid=true;
+    rsm->rootMesh->foreach([&](Rsm::Mesh* mesh){
+        if(!valid)return;
+        if(mesh->isAnimated||mesh->index<0||std::size_t(mesh->index)>=renderer->renderInfo.size()){
+            valid=false;return;
+        }
+        const auto matrix=renderer->matrixCache*renderer->renderInfo[mesh->index].matrix;
+        for(const auto& face:mesh->faces)for(int k=0;k<3;++k){
+            auto index=face.vertexIds[k];
+            if(index>=mesh->vertices.size()||points.size()>=30000){valid=false;return;}
+            auto p=glm::vec3(matrix*glm::vec4(mesh->vertices[index],1.0f));
+            if(!finite(p)){valid=false;return;}
+            points.push_back({p.x,p.y,p.z});
+        }
+    });
+    if(!valid)points.clear();
+    return points;
+}
 inline Reference capture(Map* map){
     Reference r;
     auto g=map->rootNode->getComponent<Gnd>();
@@ -71,6 +97,8 @@ inline Reference capture(Map* map){
         if(gat->cubes[x][y]&&gat->cubes[x][y]->gatType==0)++r.sourceFloor;
     std::vector<hro_assembly::Piece> bounds;
     std::vector<hro_style::RepeatPoint> repeatPoints;
+    struct RailObservation {hro_style::RepeatPoint pivot;float cx,cy,bottom;};
+    std::vector<RailObservation> observations;
     map->rootNode->traverse([&](Node* node){
         auto o=node->getComponent<RswObject>();if(!o||!finite(o->position))return;
         if(auto l=node->getComponent<RswLight>()){
@@ -97,8 +125,24 @@ inline Reference capture(Map* map){
         if(!m||!renderer||!renderer->matrixCached||!rsm||!rsm->loaded||
             !rsm->rootMesh||rsm->rootMesh->isAnimated||r.models.size()>=2048||
             !finite(m->aabb.min)||!finite(m->aabb.max)||!finite(o->scale)||!finite(o->rotation))return;
-        auto lo=m->aabb.min,hi=m->aabb.max,dim=hi-lo;
+        auto lo=m->aabb.min,hi=m->aabb.max;
         int role=hro_style::railRole(m->fileName);
+        std::vector<hro_style::MeshPoint> points;
+        if(namedRail||role){
+            points=renderedPoints(rsm,renderer);
+            if(!points.empty()){
+                lo=glm::vec3(1e9f);hi=glm::vec3(-1e9f);
+                for(auto p:points){
+                    glm::vec3 v(p.x,p.y,p.z);lo=glm::min(lo,v);hi=glm::max(hi,v);
+                }
+            }
+        }
+        auto dim=hi-lo;
+        if(namedRail&&!points.empty()&&observations.size()<4096){
+            observations.push_back({origin,(lo.x+hi.x)*0.5f,
+                10*g->height+10-(lo.z+hi.z)*0.5f,lo.y});
+            ++r.measuredRails;
+        }
         float ax=5*g->width+o->position.x,az=5*g->height+10-o->position.z;
         // A separate library for low, elongated static pieces. Use measured
         // world bounds and require the complete source footprint to be floor.
@@ -126,6 +170,7 @@ inline Reference capture(Map* map){
             valid=valid&&cells>0&&grounded*100>=cells*(namedStraight?65:100);
             bool duplicate=false;for(auto& sample:r.linear)
                 if(sample.name==m->fileName&&sample.alongX==(dim.x>=dim.z)&&
+                    hro_style::sameVariant(sample.source,origin)&&
                     std::abs(sample.length-length)<0.5f&&std::abs(sample.width-width)<0.5f){duplicate=true;break;}
             if(valid&&!duplicate){
                 nlohmann::json object=*o,model=*m;
@@ -133,7 +178,8 @@ inline Reference capture(Map* map){
                 model["gatCollision"]=false;
                 model["gatType"]=-1;
                 r.linear.push_back({nlohmann::json::array({object,model}),m->fileName,m->objectName,
-                    length,width,cx-ax,cz-az,lo.y+o->position.y,dim.x>=dim.z,origin,0,0});
+                    length,width,cx-ax,cz-az,lo.y+o->position.y,dim.x>=dim.z,origin,0,0,
+                    hro_style::railEnds(points,dim.x>=dim.z),0});
             }
         }
         // Low elongated pieces belong to the separate linear library.
@@ -144,6 +190,27 @@ inline Reference capture(Map* map){
         if(gx<0||gy<0||gx>=g->width||gy>=g->height)return;
         auto c=g->cubes[gx][gy];if(!c||c->tileUp<0)return;
         float ground=-(c->h1+c->h2+c->h3+c->h4)/4;
+        // Railway equipment may be elevated by its parent mesh. Keep
+        // this library separate so it cannot become a floating random prop.
+        if(role&&!points.empty()&&dim.x<=60&&dim.z<=60&&dim.y<=100&&
+           std::abs(lo.y-ground)<=20&&r.attachmentModels.size()<1024){
+            float cx=(lo.x+hi.x)*0.5f,cy=10*g->height+10-(lo.z+hi.z)*0.5f;
+            float ox=cx-ax,oy=cy-(5*g->height+o->position.z);
+            auto rect=hro_style::footprint(cx,cy,dim.x/2,dim.z/2);
+            bool inside=gat&&rect.x0>=0&&rect.y0>=0&&rect.x1<gat->width-1&&rect.y1<gat->height-1;
+            bool walkable=inside;
+            for(int y=rect.y0;walkable&&y<=rect.y1;++y)for(int x=rect.x0;x<=rect.x1;++x){
+                auto c=gat->cubes[x][y];if(!c||c->gatType!=0){walkable=false;break;}
+            }
+            if(inside){
+                nlohmann::json object=*o,model=*m;
+                object["type"]="rswobject";model["type"]="rswmodel";
+                model["gatCollision"]=!walkable;model["gatType"]=-1;
+                r.attachmentModels.push_back({nlohmann::json::array({object,model}),m->objectName,
+                    dim.x/2,dim.z/2,ox,oy,lo.y+o->position.y,walkable,role,
+                    o->position.x,o->position.z,o->position.y});
+            }
+        }
         if(std::abs(lo.y-ground)>8)return;
         // A group may include medium equipment and support structures.
         // Capture geometry bounds, not a terrain fragment. Require
@@ -196,7 +263,14 @@ inline Reference capture(Map* map){
         auto& m=r.linear[i];m.pitch=m.length;
         if(!hro_style::straightTrackName(m.name))continue;
         auto measured=hro_style::repeatPitch(repeatPoints,m.source,m.alongX,m.length);
-        if(measured.evidence){m.pitch=measured.step;m.evidence=measured.evidence;}
+        if(measured.evidence){
+            m.observedPitch=measured.step;
+            float step=hro_style::connectedPitch(measured.step,m.ends);
+            if(step>0){
+                m.pitch=step;m.evidence=measured.evidence;++r.verifiedVariants;
+                if(std::abs(step-measured.step)>0.25f)++r.adjustedPitch;
+            }
+        }
         // Require repeat evidence for automatic selection, not just a
         // suggestive name; manual selection remains possible.
         if(m.evidence>best&&m.evidence>=4){best=m.evidence;r.suggestedLinear=i;}
@@ -207,21 +281,23 @@ inline Reference capture(Map* map){
     r.attachments.resize(r.linear.size());
     for(int i=0;i<int(r.linear.size());++i){
         auto& rail=r.linear[i];if(rail.evidence<4)continue;
-        for(int j=0;j<int(r.models.size());++j){
-            auto& m=r.models[j];if(!m.role)continue;
-            const hro_style::RepeatPoint* nearest=nullptr;float bestDist=1e9f;
-            for(auto& p:repeatPoints)if(hro_style::sameVariant(p,rail.source)){
-                // Use measured footprint centers rather than arbitrary
-                // RSW pivots. A cart may rest slightly above the rail.
-                float dx=m.sourceX+m.offsetX-(p.x+rail.offsetX),
-                      dy=m.sourceY+m.offsetY-(p.y-rail.offsetZ);
+        for(int j=0;j<int(r.attachmentModels.size());++j){
+            auto& m=r.attachmentModels[j];
+            const RailObservation* nearest=nullptr;float bestDist=1e9f;
+            for(auto& p:observations)if(hro_style::sameVariant(p.pivot,rail.source)){
+                float dx=5*g->width+m.sourceX+m.offsetX-p.cx,
+                      dy=5*g->height+m.sourceY+m.offsetY-p.cy;
                 float along=std::abs(rail.alongX?dx:dy),across=std::abs(rail.alongX?dy:dx);
                 if(along>rail.pitch*0.85f||across>rail.width/2+(m.role==1?6:25))continue;
                 ++r.nearAttachments;
-                if(std::abs((m.sourceZ-m.bottomOffset)-(p.z-rail.bottomOffset))>(m.role==1?10:12))continue;
+                float bottom=m.bottomOffset-m.sourceZ;
+                if(std::abs(bottom-p.bottom)>(m.role==1?14:18)){++r.attachmentHeightReject;continue;}
                 float d=dx*dx+dy*dy;if(d<bestDist){nearest=&p;bestDist=d;}
             }
-            if(nearest&&m.walkable)r.attachments[i].push_back({j,m.sourceX-nearest->x,m.sourceY-nearest->y,m.sourceZ-nearest->z});
+            if(nearest){
+                if(!m.walkable)++r.attachmentBlocked;
+                r.attachments[i].push_back({j,m.sourceX-nearest->pivot.x,m.sourceY-nearest->pivot.y,m.sourceZ-nearest->pivot.z});
+            }
         }
     }
     return r;
@@ -289,6 +365,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
         std::vector<Candidate> runs;
         for(int i:variants){
             const auto& m=ref.linear[i];
+            if(hro_style::straightTrackName(m.name)&&m.evidence<4)continue;
             if(!std::isfinite(m.pitch)||m.pitch<=0||m.pitch>m.length*1.10f)continue;
             for(int pos:candidates){
                 float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
@@ -356,7 +433,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
     }
     return plan;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness,
@@ -397,8 +474,11 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         }
         ++result.linear;result.longestRail=(std::max)(result.longestRail,int(run.cells.size()));
     }
-    // Rail accessories use their own occupancy mask: a proven walkable
-    // cart or support may overlap its parent rail, not another accessory.
+    // Accessories can overlap the parent rail but not other accessories
+    // or reserved groups. Non-walkable source models require a safe GAT
+    // reservation and count against the existing decoration budget.
+    int budget=structures.budget;
+    result.blocked=structures.blocked;
     std::vector<unsigned char> accessoryUsed(layout.types.size(),0);
     if(railway&&objects&&density>0){
         for(const auto& p:railPlaced){
@@ -408,17 +488,30 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             for(int role:{1,2}){
                 if(rng()%100>=unsigned(role==1?18:55)*unsigned(density)/100)continue;
                 for(std::size_t k=0,first=rng()%learned.size();k<learned.size();++k){
-                    auto a=learned[(first+k)%learned.size()];const auto& m=ref.models[a.model];
+                    auto a=learned[(first+k)%learned.size()];const auto& m=ref.attachmentModels[a.model];
                     if(m.role!=role)continue;
                     float x=p.x+a.dx,y=p.y+a.dy,z=p.height+a.dz;
                     auto rect=hro_style::footprint(x+5*w+m.offsetX,y+5*h+m.offsetY,m.halfX,m.halfY);
-                    if(!hro_style::clear(collision,rect,accessoryUsed))continue;
+                    if(!hro_style::clear(collision,rect,accessoryUsed)){++result.attachmentSpaceReject;continue;}
                     float lo=1e9f,hi=-1e9f;
                     for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
                         auto c=gat->cubes[xx][yy];lo=(std::min)({lo,c->h1,c->h2,c->h3,c->h4});
                         hi=(std::max)({hi,c->h1,c->h2,c->h3,c->h4});
                     }
-                    if(hi-lo>5||std::abs(z-m.bottomOffset-(lo+hi)*0.5f)>(role==1?10:5))continue;
+                    if(hi-lo>5||std::abs(z-m.bottomOffset-(lo+hi)*0.5f)>(role==1?14:10)){
+                        ++result.attachmentGroundReject;continue;
+                    }
+                    if(!m.walkable){
+                        int cost=hro_assembly::reserve(collision,rect,budget,accessoryUsed);
+                        if(!cost){++result.attachmentCollisionReject;continue;}
+                        if(hro_plan::scan(collision).regions!=1||
+                           (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,collision)<minDifference)){
+                            for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx)
+                                collision.types[std::size_t(yy)*layout.w+xx]=0;
+                            ++result.attachmentCollisionReject;continue;
+                        }
+                        budget-=cost;result.blocked+=cost;
+                    }
                     hro_style::mark(layout,rect,accessoryUsed);hro_style::mark(layout,rect,used);
                     auto data=m.components;data[0]["position"]=glm::vec3(x,z,y);
                     auto n=new Node("HRO_rail_attachment_"+std::to_string(++result.models),map->rootNode);
@@ -435,8 +528,6 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     int target=hro_assembly::propTarget(int(positions.size()),ref.sourceFloor,ref.sourceModels,density);
     // Emit the groups reserved before terrain construction. Do not
     // discard an entire assembly just because its accessory has no match.
-    int budget=structures.budget;
-    result.blocked=structures.blocked;
     for(const auto& p:structures.groups){
         const auto& group=ref.groups[p.group];
         float cx=(group.x0+group.x1)*0.5f,cy=(group.y0+group.y1)*0.5f;

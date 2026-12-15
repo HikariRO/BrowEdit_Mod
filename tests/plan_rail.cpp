@@ -30,4 +30,17 @@ int main(){
     assert(trackRun(0,0,0,true,18,sample).empty());
     auto blocked=[](float,float,TrackCell&){return false;};
     assert(trackRun(0,0,10,true,18,blocked).empty());
+    std::vector<MeshPoint> rails={{0,0,-2},{0,1,-2},{0,0,2},{0,1,2},
+        {20,0,-2},{20,1,-2},{20,0,2},{20,1,2}};
+    auto ends=railEnds(rails,true);
+    assert(ends.compatible&&ends.length==20);
+    assert(connectedPitch(20.1f,ends)==20.1f);
+    assert(connectedPitch(22,ends)==20);
+    assert(connectedPitch(26,ends)==0);
+    for(auto& p:rails)if(p.x==20)p.z+=8;
+    assert(!railEnds(rails,true).compatible);
+    assert(connectedPitch(20,railEnds(rails,true))==0);
+    std::vector<MeshPoint> rotated={{-2,0,0},{2,0,0},{-2,1,0},{2,1,0},
+        {-2,0,20},{2,0,20},{-2,1,20},{2,1,20}};
+    assert(railEnds(rotated,false).compatible);
 }
