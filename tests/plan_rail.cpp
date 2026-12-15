@@ -43,4 +43,17 @@ int main(){
     std::vector<MeshPoint> rotated={{-2,0,0},{2,0,0},{-2,1,0},{2,1,0},
         {-2,0,20},{2,0,20},{-2,1,20},{2,1,20}};
     assert(railEnds(rotated,false).compatible);
+    auto fallback=chooseRailSpacing({22,8},{20,false});
+    assert(fallback.step==22&&fallback.evidence==8&&!fallback.verified);
+    auto verified=chooseRailSpacing({22,8},ends);
+    assert(verified.step==20&&verified.verified);
+    assert(chooseRailSpacing({22,2},ends).evidence==0);
+    std::vector<RailObservation> obs;
+    for(int i=0;i<8;++i)obs.push_back({p[i],float(i)*22+100,150,4});
+    auto np=neighbourPitch(obs,p[0],true,23);
+    assert(np.evidence>=4&&std::abs(np.step-22)<0.1f);
+    assert(neighbourPitch(obs,p[0],false,23).evidence==0);
+    assert(neighbourPitch(obs,p[8],true,23).evidence==0);
+    for(auto& o:obs)o.bottom=o.cx;
+    assert(neighbourPitch(obs,p[0],true,23).evidence==0);
 }

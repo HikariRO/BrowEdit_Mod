@@ -149,6 +149,41 @@ inline float connectedPitch(float observed,RailEnds ends){
     if(std::abs(gap)<=(std::min)(3.0f,ends.length*0.12f))return ends.length;
     return 0;
 }
+// Evidence from neighbouring instances is independent of the experimental
+// endpoint profile. An invalid profile must not erase a known repeat.
+struct RailSpacing {float step=0;int evidence=0;bool verified=false;};
+inline RailSpacing chooseRailSpacing(Pitch observed,RailEnds ends){
+    if(observed.evidence<4||!std::isfinite(observed.step)||observed.step<=0)return {};
+    float step=connectedPitch(observed.step,ends);
+    return {step>0?step:observed.step,observed.evidence,step>0};
+}
+// Find the repeated spacing of rendered centres, using the observed
+// instance orientation/scale. Ignore elevated and side-by-side pieces.
+struct RailObservation {RepeatPoint pivot;float cx,cy,bottom;};
+inline Pitch neighbourPitch(const std::vector<RailObservation>& p,const RepeatPoint& sample,bool alongX,float span){
+    if(!std::isfinite(span)||span<4||span>120)return {};
+    std::vector<const RailObservation*> matching;
+    for(const auto& a:p)if(sameVariant(a.pivot,sample))matching.push_back(&a);
+    std::array<int,481> bins{};std::array<float,481> totals{};
+    for(auto a:matching){
+        float best=1e9f;
+        for(auto b:matching)if(a!=b&&std::abs(a->bottom-b->bottom)<=2){
+            float along=std::abs(alongX?a->cx-b->cx:a->cy-b->cy);
+            float across=std::abs(alongX?a->cy-b->cy:a->cx-b->cx);
+            if(across<=1.5f&&along>=span*0.70f&&along<=span*1.25f)best=(std::min)(best,along);
+        }
+        if(best<1e8f){
+            int i=int(std::round(best*4));
+            if(i>0&&i<int(bins.size())){++bins[i];totals[i]+=best;}
+        }
+    }
+    Pitch result;
+    for(int i=1;i<int(bins.size())-1;++i){
+        int n=bins[i-1]+bins[i]+bins[i+1];
+        if(n>result.evidence){result.evidence=n;result.step=(totals[i-1]+totals[i]+totals[i+1])/n;}
+    }
+    return result.evidence>=4?result:Pitch{};
+}
 inline bool adjacentRailHeight(float a,float b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.0f;}
 struct Rect {int x0,y0,x1,y1;};
 inline Rect footprint(float x,float y,float halfX,float halfY,float margin=0){

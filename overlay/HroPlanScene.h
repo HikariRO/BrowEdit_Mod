@@ -32,9 +32,12 @@ struct LinearSample {
     int evidence=0;
     hro_style::RailEnds ends;
     float observedPitch=0;
+    bool verified=false,fromNeighbours=false;
 };
-struct RailAttachment {int model;float dx,dy,dz;};
+struct RailAttachment {int model;float dx,dy,dz;int parent;};
 struct LightSample {std::array<float,3> color;float range,strength;};
+struct SourceLamp {LightSample sample;float x,y,z;};
+struct SceneLamp {LightSample sample;float dx,dy,height;};
 struct Reference {
     std::vector<ModelSample> models;
     std::vector<AssemblyPiece> pieces;
@@ -43,6 +46,8 @@ struct Reference {
     std::vector<std::vector<RailAttachment>> attachments;
     int suggestedLinear=-1,railObjects=0;
     std::vector<LightSample> lights;
+    std::vector<std::vector<SceneLamp>> groupLights;
+    int learnedGroupLights=0,neighbourVariants=0,fallbackVariants=0;
     int sourceFloor=0,sourceModels=0,sourceCarts=0,sourceSupports=0,eligibleCarts=0,eligibleSupports=0,nearAttachments=0;
     int measuredRails=0,verifiedVariants=0,adjustedPitch=0,attachmentHeightReject=0,attachmentBlocked=0;
     std::vector<ModelSample> attachmentModels;
@@ -97,15 +102,19 @@ inline Reference capture(Map* map){
         if(gat->cubes[x][y]&&gat->cubes[x][y]->gatType==0)++r.sourceFloor;
     std::vector<hro_assembly::Piece> bounds;
     std::vector<hro_style::RepeatPoint> repeatPoints;
-    struct RailObservation {hro_style::RepeatPoint pivot;float cx,cy,bottom;};
-    std::vector<RailObservation> observations;
+    std::vector<hro_style::RailObservation> observations;
+    std::vector<SourceLamp> sourceLamps;
     map->rootNode->traverse([&](Node* node){
         auto o=node->getComponent<RswObject>();if(!o||!finite(o->position))return;
         if(auto l=node->getComponent<RswLight>()){
             if(l->enabled&&l->lightType==RswLight::Type::Point&&finite(l->color)&&
                std::isfinite(l->range)&&std::isfinite(l->intensity)&&l->range>0&&l->intensity>0&&r.lights.size()<512)
-                r.lights.push_back({{l->color.x,l->color.y,l->color.z},
-                    hro_ambient::clamp(l->range,35,100),hro_ambient::clamp(l->intensity,0.5f,1.5f)});
+                {
+                    LightSample sample{{l->color.x,l->color.y,l->color.z},
+                        hro_ambient::clamp(l->range,35,100),hro_ambient::clamp(l->intensity,0.5f,1.5f)};
+                    r.lights.push_back(sample);
+                    sourceLamps.push_back({sample,5*g->width+o->position.x,5*g->height+o->position.z,o->position.y});
+                }
         }
         auto m=node->getComponent<RswModel>();auto renderer=node->getComponent<RsmRenderer>();
         auto rsm=node->getComponent<Rsm>();
@@ -143,6 +152,11 @@ inline Reference capture(Map* map){
                 10*g->height+10-(lo.z+hi.z)*0.5f,lo.y});
             ++r.measuredRails;
         }
+        // Restore the proven v3.702 planning envelope for named rails.
+        // Rendered vertices remain available for the quality test and
+        // real neighbour/accessory measurements. Do not lose candidates
+        // because a different bounding convention changed eligibility.
+        if(namedRail){lo=m->aabb.min;hi=m->aabb.max;dim=hi-lo;}
         float ax=5*g->width+o->position.x,az=5*g->height+10-o->position.z;
         // A separate library for low, elongated static pieces. Use measured
         // world bounds and require the complete source footprint to be floor.
@@ -258,32 +272,64 @@ inline Reference capture(Map* map){
             o->position.x,o->position.z,o->position.y});
     });
     r.groups=hro_assembly::learn(bounds);
+    // Start learning complete local scenes: attach observed point lights
+    // to the nearest supported assembly and keep their relative offsets.
+    r.groupLights.resize(r.groups.size());
+    for(const auto& lamp:sourceLamps){
+        int bestGroup=-1;float bestDistance=1e9f;
+        for(int i=0;i<int(r.groups.size());++i){
+            const auto& group=r.groups[i];
+            float dx=(std::max)({0.0f,group.x0-lamp.x,lamp.x-group.x1});
+            float dy=(std::max)({0.0f,group.y0-lamp.y,lamp.y-group.y1});
+            float height=group.base-lamp.z;
+            float d=dx*dx+dy*dy;
+            if(d<=400&&height>=5&&height<=60&&d<bestDistance){
+                bestGroup=i;bestDistance=d;
+            }
+        }
+        if(bestGroup>=0&&r.groupLights[bestGroup].size()<6){
+            const auto& group=r.groups[bestGroup];
+            r.groupLights[bestGroup].push_back({lamp.sample,lamp.x-(group.x0+group.x1)*0.5f,
+                lamp.y-(group.y0+group.y1)*0.5f,group.base-lamp.z});
+            ++r.learnedGroupLights;
+        }
+    }
     int best=-1;
     for(int i=0;i<int(r.linear.size());++i){
         auto& m=r.linear[i];m.pitch=m.length;
         if(!hro_style::straightTrackName(m.name))continue;
-        auto measured=hro_style::repeatPitch(repeatPoints,m.source,m.alongX,m.length);
-        if(measured.evidence){
-            m.observedPitch=measured.step;
-            float step=hro_style::connectedPitch(measured.step,m.ends);
-            if(step>0){
-                m.pitch=step;m.evidence=measured.evidence;++r.verifiedVariants;
-                if(std::abs(step-measured.step)>0.25f)++r.adjustedPitch;
-            }
+        auto legacy=hro_style::repeatPitch(repeatPoints,m.source,m.alongX,m.length);
+        auto neighbours=hro_style::neighbourPitch(observations,m.source,m.alongX,
+            m.ends.length>0?m.ends.length:m.length);
+        // Prefer actual rendered neighbours when compatible with the
+        // planning footprint; otherwise use the v3.702 repeat evidence.
+        m.fromNeighbours=neighbours.evidence>=4&&neighbours.step<=m.length*1.10f;
+        auto measured=m.fromNeighbours?neighbours:legacy;
+        auto spacing=hro_style::chooseRailSpacing(measured,m.ends);
+        if(spacing.evidence>=4){
+            m.observedPitch=measured.step;m.pitch=spacing.step;m.evidence=spacing.evidence;
+            m.verified=spacing.verified;
+            if(m.verified){++r.verifiedVariants;
+                if(std::abs(m.pitch-measured.step)>0.25f)++r.adjustedPitch;}
+            else ++r.fallbackVariants;
+            if(m.fromNeighbours)++r.neighbourVariants;
         }
-        // Require repeat evidence for automatic selection, not just a
-        // suggestive name; manual selection remains possible.
-        if(m.evidence>best&&m.evidence>=4){best=m.evidence;r.suggestedLinear=i;}
+        // Never require a symmetric mesh profile for automatic selection.
+        if(m.evidence>=4&&m.pitch<=m.length*1.10f){
+            int score=m.evidence+(m.verified?10000:0);
+            if(score>best){best=score;r.suggestedLinear=i;}
+        }
     }
     // Capture actual offsets of recognized railway accessories relative
     // to the nearest observed rail of the same orientation and scale.
     // Preserve their original model orientation and scale.
     r.attachments.resize(r.linear.size());
     for(int i=0;i<int(r.linear.size());++i){
-        auto& rail=r.linear[i];if(rail.evidence<4)continue;
+        auto& rail=r.linear[i];
+        if(!hro_style::straightTrackName(rail.name))continue;
         for(int j=0;j<int(r.attachmentModels.size());++j){
             auto& m=r.attachmentModels[j];
-            const RailObservation* nearest=nullptr;float bestDist=1e9f;
+            const hro_style::RailObservation* nearest=nullptr;float bestDist=1e9f;
             for(auto& p:observations)if(hro_style::sameVariant(p.pivot,rail.source)){
                 float dx=5*g->width+m.sourceX+m.offsetX-p.cx,
                       dy=5*g->height+m.sourceY+m.offsetY-p.cy;
@@ -296,7 +342,8 @@ inline Reference capture(Map* map){
             }
             if(nearest){
                 if(!m.walkable)++r.attachmentBlocked;
-                r.attachments[i].push_back({j,m.sourceX-nearest->pivot.x,m.sourceY-nearest->pivot.y,m.sourceZ-nearest->pivot.z});
+                r.attachments[i].push_back({j,m.sourceX-nearest->pivot.x,m.sourceY-nearest->pivot.y,m.sourceZ-nearest->pivot.z,
+                    int(nearest-observations.data())});
             }
         }
     }
@@ -376,7 +423,11 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
             }
         }
         std::stable_sort(runs.begin(),runs.end(),[&](const Candidate& a,const Candidate& b){
-            if(a.count!=b.count)return a.count>b.count;
+            // A verified join is better, but don't sacrifice a long
+            // reference-supported run for a tiny verified fragment.
+            int sa=a.count*4+(ref.linear[a.variant].verified?3:0);
+            int sb=b.count*4+(ref.linear[b.variant].verified?3:0);
+            if(sa!=sb)return sa>sb;
             return a.count*ref.linear[a.variant].pitch>b.count*ref.linear[b.variant].pitch;
         });
         for(const auto& c:runs){
@@ -433,7 +484,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
     }
     return plan;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness,
@@ -471,6 +522,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             n->addComponentsFromJson(data);
             if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
             railPlaced.push_back({run.variant,rx,ry,rz});++result.railPieces;anchor(p.x,p.y);
+            if(m.verified)++result.verifiedPieces;else ++result.fallbackPieces;
         }
         ++result.linear;result.longestRail=(std::max)(result.longestRail,int(run.cells.size()));
     }
@@ -484,11 +536,17 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         for(const auto& p:railPlaced){
             if(p.variant>=int(ref.attachments.size()))continue;
             const auto& learned=ref.attachments[p.variant];if(learned.empty())continue;
-            // Keep carts relatively rare; supports can repeat along a run.
+            // Prefer a support from the same observed parent as a cart
+            // whenever one was placed. Retain the source composition.
+            int parent=-1;
             for(int role:{1,2}){
                 if(rng()%100>=unsigned(role==1?18:55)*unsigned(density)/100)continue;
-                for(std::size_t k=0,first=rng()%learned.size();k<learned.size();++k){
-                    auto a=learned[(first+k)%learned.size()];const auto& m=ref.attachmentModels[a.model];
+                std::vector<std::size_t> order;
+                std::size_t first=rng()%learned.size();
+                for(std::size_t k=0;k<learned.size();++k)order.push_back((first+k)%learned.size());
+                if(parent>=0)std::stable_partition(order.begin(),order.end(),[&](std::size_t k){return learned[k].parent==parent;});
+                for(auto k:order){
+                    auto a=learned[k];const auto& m=ref.attachmentModels[a.model];
                     if(m.role!=role)continue;
                     float x=p.x+a.dx,y=p.y+a.dy,z=p.height+a.dz;
                     auto rect=hro_style::footprint(x+5*w+m.offsetX,y+5*h+m.offsetY,m.halfX,m.halfY);
@@ -517,7 +575,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
                     auto n=new Node("HRO_rail_attachment_"+std::to_string(++result.models),map->rootNode);
                     n->addComponentsFromJson(data);
                     if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
-                    if(role==1)++result.railCarts;else ++result.railSupports;
+                    if(role==1){++result.railCarts;parent=a.parent;}else ++result.railSupports;
                     anchor(x+5*w+m.offsetX,y+5*h+m.offsetY);break;
                 }
             }
@@ -613,28 +671,43 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     }
     const int anchorCount=int(anchored.size());
     anchored.insert(anchored.end(),floorCells.begin(),floorCells.end());
+    // Replay the reference lights relative to each relocated assembly,
+    // before distributing the remaining ambient lamps. Keep the point
+    // on actual floor; group footprint may contain blocking geometry.
+    auto addLamp=[&](int x,int y,const LightSample& sample,float height,bool scene){
+        if(x<0||y<0||x>=w||y>=h||!floor[std::size_t(y)*w+x])return false;
+        if(!scene&&used[std::size_t(y*2)*layout.w+x*2])return false;
+        if(!scene&&!hro_minimap::playable(collision,x*2,y*2)&&!hro_minimap::playable(collision,x*2+1,y*2+1))return false;
+        int spacing=scene?4:36;
+        for(auto l:lamps)if((l.x-x)*(l.x-x)+(l.y-y)*(l.y-y)<spacing)return false;
+        lamps.push_back({x,y,sample.range,height,sample.strength,sample.color});
+        auto n=new Node("HRO_light_"+std::to_string(++result.lights),map->rootNode);
+        auto c=g->cubes[x][y];
+        float ground=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},0.5f,0.5f);
+        auto o=new RswObject();o->position=glm::vec3(x*10+5-5*w,ground-height,y*10+5-5*h);n->addComponent(o);
+        auto l=new RswLight();l->color=glm::vec3(sample.color[0],sample.color[1],sample.color[2]);
+        l->range=sample.range;l->intensity=sample.strength;l->affectShadowMap=true;
+        n->addComponent(l);n->addComponent(new BillboardRenderer("data\\light.png","data\\light_selected.png"));
+        n->addComponent(new CubeCollider(5));
+        return true;
+    };
+    for(const auto& p:structures.groups){
+        if(p.group>=int(ref.groupLights.size()))continue;
+        for(const auto& l:ref.groupLights[p.group]){
+            if(int(lamps.size())>=lightTarget/2)break;
+            if(addLamp(int(std::floor((p.x+l.dx)/10)),int(std::floor((p.y+l.dy)/10)),l.sample,l.height,true)){
+                ++result.sceneLights;++result.anchoredLights;
+            }
+        }
+    }
     for(int candidate=0;candidate<int(anchored.size());++candidate){
         if(candidate<anchorCount&&int(lamps.size())>=lightTarget*2/3)candidate=anchorCount;
         if(candidate>=int(anchored.size()))break;
         int pos=anchored[candidate];
         if(int(lamps.size())>=lightTarget)break;
         int x=pos%w,y=pos/w;
-        if(!hro_minimap::playable(collision,x*2,y*2)&&!hro_minimap::playable(collision,x*2+1,y*2+1))continue;
-        // Do not place point-light origins in the center of track strips.
-        if(used[std::size_t(y*2)*layout.w+x*2])continue;
-        bool separated=true;for(auto l:lamps)if((l.x-x)*(l.x-x)+(l.y-y)*(l.y-y)<36){separated=false;break;}
-        if(!separated)continue;
         LightSample sample=ref.lights.empty()?LightSample{ref.color,75,1.2f}:ref.lights[rng()%ref.lights.size()];
-        lamps.push_back({x,y,sample.range,18,sample.strength,sample.color});
-        if(candidate<anchorCount)++result.anchoredLights;
-        auto n=new Node("HRO_light_"+std::to_string(++result.lights),map->rootNode);
-        auto c=g->cubes[x][y];
-        float height=hro_relief::sample({c->h1,c->h2,c->h3,c->h4},0.5f,0.5f);
-        auto o=new RswObject();o->position=glm::vec3(x*10+5-5*w,height-18,y*10+5-5*h);n->addComponent(o);
-        auto l=new RswLight();l->color=glm::vec3(sample.color[0],sample.color[1],sample.color[2]);
-        l->range=sample.range;l->intensity=sample.strength;l->affectShadowMap=true;
-        n->addComponent(l);n->addComponent(new BillboardRenderer("data\\light.png","data\\light_selected.png"));
-        n->addComponent(new CubeCollider(5));
+        if(addLamp(x,y,sample,18,false)&&candidate<anchorCount)++result.anchoredLights;
     }
     auto field=hro_ambient::lightField(floor,w,h,lamps,ref.ambient);
     // Lift dark baked floors without touching the black outside terrain.

@@ -342,6 +342,8 @@ inline void create(BrowEdit* editor,State& s){
             tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
             tr("Rail variants tested / longest run: ","Variantes probadas / tramo maximo: ")+std::to_string(result.railVariants)+" / "+std::to_string(result.longestRail)+"\n"+
             tr("Measured rail meshes / verified variants / corrected pitch: ","Mallas ferroviarias medidas / variantes verificadas / pasos corregidos: ")+std::to_string(s.scene.measuredRails)+" / "+std::to_string(s.scene.verifiedVariants)+" / "+std::to_string(s.scene.adjustedPitch)+"\n"+
+            tr("Neighbour / fallback rail variants: ","Variantes por vecinos / recuperadas: ")+std::to_string(s.scene.neighbourVariants)+" / "+std::to_string(s.scene.fallbackVariants)+"\n"+
+            tr("Verified / fallback rail pieces: ","Piezas verificadas / recuperadas: ")+std::to_string(result.verifiedPieces)+" / "+std::to_string(result.fallbackPieces)+"\n"+
             tr("Longest run before terrain: ","Tramo maximo antes del relieve: ")+std::to_string(structures.maxBeforeRelief)+"\n"+
             tr("Reserved rail / assembly pads: ","Plataformas reservadas vias / conjuntos: ")+std::to_string(structures.rails.size())+" / "+std::to_string(structures.groups.size())+"\n"+
             tr("Rejected checks space / relief / collision: ","Comprobaciones rechazadas espacio / relieve / colision: ")+std::to_string(structures.spaceReject)+" / "+std::to_string(structures.padReject)+" / "+std::to_string(structures.reserveReject)+"\n"+
@@ -356,6 +358,7 @@ inline void create(BrowEdit* editor,State& s){
             tr("Models / lights: ","Modelos / luces: ")+std::to_string(result.models)+" / "+std::to_string(result.lights)+"\n"+
             tr("Source models / learned props: ","Modelos origen / accesorios aprendidos: ")+std::to_string(s.scene.sourceModels)+" / "+std::to_string(s.scene.models.size())+"\n"+
             tr("Props / walk-through props: ","Accesorios / transitables: ")+std::to_string(result.props)+" / "+std::to_string(result.walkableProps)+"\n"+
+            tr("Learned / relocated scene lights: ","Luces de escenas aprendidas / colocadas: ")+std::to_string(s.scene.learnedGroupLights)+" / "+std::to_string(result.sceneLights)+"\n"+
             tr("Structure-associated lights: ","Luces cerca de estructuras: ")+std::to_string(result.anchoredLights)+"\n"+
             tr("Lightmaps: ","Lightmaps: ")+std::to_string(result.lightmaps)+"\n"+
             tr("Blocked decoration cells: ","Celdas bloqueadas por decoracion: ")+std::to_string(result.blocked);
