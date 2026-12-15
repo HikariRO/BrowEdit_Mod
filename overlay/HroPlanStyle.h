@@ -5,6 +5,12 @@
 #include <string>
 namespace hro_style {
 struct Material {int flat=0,blocked=0,steep=0,continuous=0;};
+inline bool rockSecondary(Material m,Material primary){
+    // A flat blocked floor, wall cap or isolated painted patch is not
+    // sufficient evidence for a rock slope material.
+    return m.steep>=12&&m.continuous>=8&&m.steep*100LL>=m.blocked*45LL&&
+        m.steep*8LL>=primary.steep;
+}
 inline int rockMaterial(const std::vector<Material>& m){
     int best=-1;long long score=-1;
     // A material must actually occur on sloped blocked top faces.
@@ -41,6 +47,55 @@ inline bool straightTrackName(std::string s){
     // Other numbered Korean variants may be junctions or curves.
     if(legacyRailName(s))return s.find("01.rsm")!=std::string::npos||s.find("01.rsm2")!=std::string::npos;
     return s.find("03.rsm")==std::string::npos&&s.find("02.rsm")==std::string::npos;
+}
+inline bool junctionName(std::string s){
+    for(auto& c:s)if(c>='A'&&c<='Z')c=char(c+32);
+    auto slash=s.find_last_of("/\\");s=s.substr(slash==std::string::npos?0:slash+1);
+    if(legacyRailName(s))return s.find("02.rsm")!=std::string::npos||s.find("03.rsm")!=std::string::npos;
+    bool rail=s.find("rail")!=std::string::npos||s.find("track")!=std::string::npos;
+    return rail&&(s.find("curve")!=std::string::npos||s.find("cross")!=std::string::npos||
+        s.find("switch")!=std::string::npos||s.find("corner")!=std::string::npos||
+        s.find("02.rsm")!=std::string::npos||s.find("03.rsm")!=std::string::npos);
+}
+// Original ground-plane bounds, with the original instance index.
+// Junction names are only candidates: require nearby perpendicular
+// straight arms at the same elevation. This is footprint evidence,
+// not a mesh-level proof of connected rails.
+struct JunctionPiece {float x0,y0,x1,y1,base;bool junction,alongX;};
+struct Junction {std::vector<int> members;float x0,y0,x1,y1,base;};
+inline std::vector<Junction> learnJunctions(const std::vector<JunctionPiece>& pieces){
+    std::vector<Junction> result;
+    for(int i=0;i<int(pieces.size())&&result.size()<48;++i){
+        auto a=pieces[i];if(!a.junction)continue;
+        Junction j{{i},a.x0,a.y0,a.x1,a.y1,a.base};
+        // Choose at most one nearest arm in each cardinal direction.
+        std::array<int,4> best{-1,-1,-1,-1};
+        std::array<float,4> score{1e9f,1e9f,1e9f,1e9f};
+        for(int k=0;k<int(pieces.size());++k){
+            auto b=pieces[k];if(b.junction||std::abs(a.base-b.base)>2)continue;
+            float dx=(b.x0+b.x1-a.x0-a.x1)*0.5f,dy=(b.y0+b.y1-a.y0-a.y1)*0.5f;
+            float gap=b.alongX?(std::max)({0.0f,a.x0-b.x1,b.x0-a.x1}):
+                (std::max)({0.0f,a.y0-b.y1,b.y0-a.y1});
+            float cross=b.alongX?(std::max)({0.0f,a.y0-b.y1,b.y0-a.y1}):
+                (std::max)({0.0f,a.x0-b.x1,b.x0-a.x1});
+            float along=b.alongX?std::abs(dx):std::abs(dy);
+            if(gap>3||cross>1||along<3||along>45)continue;
+            // Do not mistake a parallel piece overlapping the middle
+            // of the junction for an outward arm.
+            if(along<(b.alongX?a.x1-a.x0:a.y1-a.y0)*0.35f)continue;
+            int d=b.alongX?(dx<0?0:1):(dy<0?2:3);
+            float value=gap*10+cross*10+along;
+            if(value<score[d]){score[d]=value;best[d]=k;}
+        }
+        if((best[0]<0&&best[1]<0)||(best[2]<0&&best[3]<0))continue;
+        for(int k:best)if(k>=0){
+            auto b=pieces[k];j.members.push_back(k);
+            j.x0=(std::min)(j.x0,b.x0);j.y0=(std::min)(j.y0,b.y0);
+            j.x1=(std::max)(j.x1,b.x1);j.y1=(std::max)(j.y1,b.y1);
+        }
+        if(j.x1-j.x0<=100&&j.y1-j.y0<=100)result.push_back(std::move(j));
+    }
+    return result;
 }
 inline bool supportName(const std::string& s){
     return s.find("버팀목")!=std::string::npos||

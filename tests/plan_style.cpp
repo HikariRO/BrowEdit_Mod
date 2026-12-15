@@ -5,6 +5,9 @@ int main(){
     using namespace hro_style;
     std::vector<Material> stats={{0,500,0,0},{0,300,120,100},{0,20,7,5},{0,50,12,8}};
     assert(rockMaterial(stats)==1);
+    assert(!rockSecondary({0,500,15,12},stats[1]));
+    assert(!rockSecondary({0,40,20,2},stats[1]));
+    assert(rockSecondary({0,40,24,18},stats[1]));
     assert(rockMaterial({{0,500,0,0},{0,12,4,0}})==-1);
     assert(trackName("mine/rail01.rsm")&&!trackName("mine/rail_curve.rsm")&&!trackName("mine/rail_cart.rsm"));
     hro_minimap::Grid g{40,40,std::vector<hro_minimap::Byte>(1600,1)};

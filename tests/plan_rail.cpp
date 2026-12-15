@@ -52,6 +52,13 @@ int main(){
     assert(compactRailPitch(40,5)==40);
     assert(compactRailPitch(20,21)==20);
     assert(compactRailPitch(40,0)==40);
+    assert(junctionName("mine/rail_curve.rsm")&&!junctionName("mine/rail01.rsm"));
+    std::vector<JunctionPiece> js={{40,40,60,60,0,true,false},
+        {20,46,40,54,0,false,true},{46,60,54,80,0,false,false},
+        {60,46,80,54,10,false,true}};
+    auto learned=learnJunctions(js);
+    assert(learned.size()==1&&learned[0].members.size()==3);
+    js[2].base=8;assert(learnJunctions(js).empty());
     std::vector<RailObservation> obs;
     for(int i=0;i<8;++i)obs.push_back({p[i],float(i)*22+100,150,4});
     auto np=neighbourPitch(obs,p[0],true,23);

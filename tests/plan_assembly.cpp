@@ -17,6 +17,17 @@ int main(){
     hro_minimap::Grid g{40,40,std::vector<hro_minimap::Byte>(1600,1)};
     for(int y=2;y<38;++y)for(int x=2;x<38;++x)g.types[y*40+x]=0;
     auto old=g.types;
+    std::vector<Piece> mixed={{0,0,10,10,0,"walkable",true},{10,0,20,10,0,"solid",false}};
+    Group pair{{0,1},0,0,20,10,0};
+    auto footprints=groupFootprint(pair,mixed,100,100);
+    assert(footprints.size()==1);
+    auto area=hro_style::footprint(100,100,10,5,2.5f);
+    std::vector<unsigned char> empty(g.types.size(),0);
+    assert(reservePieces(g,area,footprints,0,empty)==-1&&g.types==old);
+    auto cost=reservePieces(g,area,footprints,100,empty);
+    assert(cost>0&&hro_plan::scan(g).regions==1);
+    assert(g.types[20*40+18]==0);
+    g.types=old;
     std::vector<unsigned char> used(g.types.size(),0);
     hro_style::Rect r{10,10,16,15};
     assert(reserve(g,r,41,used)==0&&g.types==old);

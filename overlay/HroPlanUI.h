@@ -33,7 +33,7 @@ struct State {
     std::string rockTex;
     int bankWidth=4,bankRise=65;
     int referenceVisual=-1;
-    std::vector<std::string> rocks;
+    std::vector<std::string> rocks,rockAlternatives;
     hro_scene::Reference scene;
     decltype(Rsw::light) referenceLight{};
     decltype(Rsw::fog) referenceFog{};
@@ -134,7 +134,12 @@ inline void open(BrowEdit* editor,bool architecture=false){
             };
             palette(floors,s.floors);palette(walls,s.walls);palette(rocks,s.rocks);
             int rock=hro_style::rockMaterial(materialStats);
-            if(rock>=0)s.rockTex=g->textures[rock]->file;
+            if(rock>=0){
+                s.rockTex=g->textures[rock]->file;
+                for(int i=0;i<int(materialStats.size());++i)if(i!=rock&&g->textures[i]&&
+                    hro_style::rockSecondary(materialStats[i],materialStats[rock])&&
+                    g->textures[i]->file.size()<40)s.rockAlternatives.push_back(g->textures[i]->file);
+            }
             else if(!s.rocks.empty())s.rockTex=s.rocks.front();
             if(architecture){
                 s.mixMaterials=s.floors.size()>1||s.walls.size()>1||s.rocks.size()>1;
@@ -306,7 +311,7 @@ inline void create(BrowEdit* editor,State& s){
         if(!s.rockTex.empty()&&util::FileIO::exists("data\\texture\\"+s.rockTex))
             rockIds.push_back(addTexture(s.rockTex));
         else rockIds.push_back(wallIds.front());
-        if(s.useMaterials&&s.mixMaterials)append(s.rocks,rockIds);
+        if(s.useMaterials&&s.mixMaterials)append(s.rockAlternatives,rockIds);
     }
     if(rockIds.empty())rockIds=wallIds;
     std::vector<unsigned char> floorMask(std::size_t(s.w)*s.h,0);
@@ -341,6 +346,7 @@ inline void create(BrowEdit* editor,State& s){
         s.report=std::string(tr("Reference: ","Referencia: "))+s.referenceName+"\n"+
             tr("Rail-named source objects: ","Objetos ferroviarios en origen: ")+std::to_string(s.scene.railObjects)+"\n"+
             tr("Eligible linear variants: ","Variantes lineales aptas: ")+std::to_string(s.scene.linear.size())+"\n"+
+            tr("Junction scenes learned / placed / models: ","Conexiones aprendidas / colocadas / modelos: ")+std::to_string(s.scene.junctions.size())+" / "+std::to_string(result.junctions)+" / "+std::to_string(result.junctionPieces)+"\n"+
             tr("Straight strips / pieces: ","Tramos rectos / piezas: ")+std::to_string(result.linear)+" / "+std::to_string(result.railPieces)+"\n"+
             tr("Rail variants tested / longest run: ","Variantes probadas / tramo maximo: ")+std::to_string(result.railVariants)+" / "+std::to_string(result.longestRail)+"\n"+
             tr("Measured rail meshes / verified variants / corrected pitch: ","Mallas ferroviarias medidas / variantes verificadas / pasos corregidos: ")+std::to_string(s.scene.measuredRails)+" / "+std::to_string(s.scene.verifiedVariants)+" / "+std::to_string(s.scene.adjustedPitch)+"\n"+
@@ -358,6 +364,8 @@ inline void create(BrowEdit* editor,State& s){
             tr("Learned rail associations: ","Asociaciones ferroviarias aprendidas: ")+std::to_string(result.learnedAttachments)+"\n"+
             tr("Rail carts / supports: ","Vagonetas / soportes asociados: ")+std::to_string(result.railCarts)+" / "+std::to_string(result.railSupports)+"\n"+
             tr("Assemblies placed / detected: ","Conjuntos colocados / detectados: ")+std::to_string(result.groups)+" / "+std::to_string(s.scene.groups.size())+"\n"+
+            tr("Large assemblies placed (12+ models): ","Conjuntos grandes colocados (12+ modelos): ")+std::to_string(result.largeGroups)+"\n"+
+            tr("Rock materials used: ","Materiales de roca utilizados: ")+std::to_string(rockIds.size())+"\n"+
             tr("Models / lights: ","Modelos / luces: ")+std::to_string(result.models)+" / "+std::to_string(result.lights)+"\n"+
             tr("Source models / learned props: ","Modelos origen / accesorios aprendidos: ")+std::to_string(s.scene.sourceModels)+" / "+std::to_string(s.scene.models.size())+"\n"+
             tr("Props / walk-through props: ","Accesorios / transitables: ")+std::to_string(result.props)+" / "+std::to_string(result.walkableProps)+"\n"+
@@ -393,8 +401,8 @@ inline void draw(BrowEdit* editor){
     if(!ImGui::BeginPopupModal(id,nullptr,ImGuiWindowFlags_AlwaysAutoResize))return;
     if(s.architecture){
         ImGui::Text("%s: %s",tr("Reference","Referencia"),s.referenceName.c_str());
-        ImGui::TextWrapped("%s",tr("New layout, reference materials and structural pads planned before terrain. Experimental straight structures; bridges pending.",
-            "Distribucion nueva, materiales de referencia y plataformas estructurales planificadas antes del terreno. Tramos rectos experimentales; puentes pendientes."));
+        ImGui::TextWrapped("%s",tr("New layout, reference materials and structural pads planned before terrain. Experimental straight structures and local junctions; bridges pending.",
+            "Distribucion nueva, materiales de referencia y plataformas estructurales planificadas antes del terreno. Tramos rectos y conexiones locales experimentales; puentes pendientes."));
         if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
         ImGui::SameLine();
         if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}
@@ -563,7 +571,7 @@ inline void draw(BrowEdit* editor){
                 }
                 ImGui::EndCombo();
             }
-            ImGui::TextWrapped("%s",tr("Choose a straight low rail/floor model. Only level clear strips are used; no curves, bridges or junctions.",
+            ImGui::TextWrapped("%s",tr("Choose a straight low rail/floor model. Source junction scenes are attempted on level clear ground; no bridges.",
                 "Elige un modelo recto de via/suelo bajo. Solo tramos despejados y nivelados; sin curvas, puentes ni cruces."));
         }
         ImGui::Checkbox(tr("Generate local lights and lightmaps","Generar luces locales y lightmaps"),&s.localLights);
