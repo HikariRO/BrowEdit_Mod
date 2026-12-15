@@ -184,6 +184,14 @@ inline Pitch neighbourPitch(const std::vector<RailObservation>& p,const RepeatPo
     }
     return result.evidence>=4?result:Pitch{};
 }
+// The source repeat can skip an intermediate piece. Close a measured
+// positive gap on straight pieces without scaling the geometry. Keep
+// extreme discrepancies as diagnostic evidence, not a guessed pitch.
+inline float compactRailPitch(float observed,float meshSpan){
+    if(!std::isfinite(observed)||!std::isfinite(meshSpan)||observed<=0||meshSpan<4)return observed;
+    if(meshSpan>=observed*0.40f&&meshSpan<observed-0.25f)return meshSpan;
+    return observed;
+}
 inline bool adjacentRailHeight(float a,float b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1.0f;}
 struct Rect {int x0,y0,x1,y1;};
 inline Rect footprint(float x,float y,float halfX,float halfY,float margin=0){

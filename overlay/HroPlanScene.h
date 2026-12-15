@@ -32,7 +32,7 @@ struct LinearSample {
     int evidence=0;
     hro_style::RailEnds ends;
     float observedPitch=0;
-    bool verified=false,fromNeighbours=false;
+    bool verified=false,fromNeighbours=false,compacted=false;
 };
 struct RailAttachment {int model;float dx,dy,dz;int parent;};
 struct LightSample {std::array<float,3> color;float range,strength;};
@@ -47,7 +47,7 @@ struct Reference {
     int suggestedLinear=-1,railObjects=0;
     std::vector<LightSample> lights;
     std::vector<std::vector<SceneLamp>> groupLights;
-    int learnedGroupLights=0,neighbourVariants=0,fallbackVariants=0;
+    int learnedGroupLights=0,neighbourVariants=0,fallbackVariants=0,compactVariants=0;
     int sourceFloor=0,sourceModels=0,sourceCarts=0,sourceSupports=0,eligibleCarts=0,eligibleSupports=0,nearAttachments=0;
     int measuredRails=0,verifiedVariants=0,adjustedPitch=0,attachmentHeightReject=0,attachmentBlocked=0;
     std::vector<ModelSample> attachmentModels;
@@ -311,7 +311,14 @@ inline Reference capture(Map* map){
             m.verified=spacing.verified;
             if(m.verified){++r.verifiedVariants;
                 if(std::abs(m.pitch-measured.step)>0.25f)++r.adjustedPitch;}
-            else ++r.fallbackVariants;
+            else {
+                ++r.fallbackVariants;
+                // The profile test is inconclusive, but a repeated named
+                // straight piece can use its measured longitudinal extent.
+                // Keep the conservative v3.702 planning envelope.
+                float compact=hro_style::compactRailPitch(m.pitch,m.ends.length);
+                if(compact<m.pitch){m.pitch=compact;m.compacted=true;++r.compactVariants;}
+            }
             if(m.fromNeighbours)++r.neighbourVariants;
         }
         // Never require a symmetric mesh profile for automatic selection.
@@ -484,7 +491,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
     }
     return plan;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0,compactPieces=0,occlusionCells=0,edgeProps=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness,
@@ -523,6 +530,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
             railPlaced.push_back({run.variant,rx,ry,rz});++result.railPieces;anchor(p.x,p.y);
             if(m.verified)++result.verifiedPieces;else ++result.fallbackPieces;
+            if(m.compacted)++result.compactPieces;
         }
         ++result.linear;result.longestRail=(std::max)(result.longestRail,int(run.cells.size()));
     }
@@ -602,7 +610,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
     auto groupCollision=collision;
     auto groupUsed=used;
     int groupBlocked=result.blocked;
-    struct Pending{const ModelSample* sample;float x,y,height;};
+    struct Pending{const ModelSample* sample;float x,y,height;bool edge;};
     std::vector<Pending> pending;
     if(objects&&!ref.models.empty()&&!positions.empty()){
         // Spatially distributed candidates, with measured rectangular
@@ -618,6 +626,13 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
             auto rect=hro_style::footprint(x,y,m.halfX,m.halfY);
             if(!hro_style::clear(collision,rect,used))continue;
+            // Put a share of small props at corridor edges, keeping the
+            // measured footprint fully on walkable ground.
+            bool edge=false;
+            for(int yy=rect.y0-1;yy<=rect.y1+1&&!edge;++yy)
+                for(int xx=rect.x0-1;xx<=rect.x1+1;++xx)
+                    if(!hro_minimap::playable(layout,xx,yy)){edge=true;break;}
+            if(pass==0&&!edge)continue;
             float lo=1e9f,hi=-1e9f;
             for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx){
                 auto c=gat->cubes[xx][yy];
@@ -631,7 +646,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
                 if(!blocked)continue;
             }
             hro_style::mark(layout,rect,used);
-            pending.push_back({&m,x-m.offsetX,y-m.offsetY,(lo+hi)*0.5f});
+            pending.push_back({&m,x-m.offsetX,y-m.offsetY,(lo+hi)*0.5f,edge});
             budget-=blocked;result.blocked+=blocked;
         }
         // Keep the accepted structural layer if decoration invalidates GAT.
@@ -646,6 +661,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             n->addComponentsFromJson(data);
             if(auto m=n->getComponent<RswModel>())m->objectName=p.sample->objectName;
             ++result.props;if(p.sample->walkable)++result.walkableProps;
+            if(p.edge)++result.edgeProps;
             anchor(p.x+p.sample->offsetX,p.y+p.sample->offsetY);
         }
     }
@@ -709,7 +725,18 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         LightSample sample=ref.lights.empty()?LightSample{ref.color,75,1.2f}:ref.lights[rng()%ref.lights.size()];
         if(addLamp(x,y,sample,18,false)&&candidate<anchorCount)++result.anchoredLights;
     }
-    auto field=hro_ambient::lightField(floor,w,h,lamps,ref.ambient);
+    // Approximate occlusion by solid decorative footprints. Do not
+    // change the GAT or pretend this is triangle-level shadow baking.
+    std::vector<unsigned char> occlusion(floor.size(),0);
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(floor[std::size_t(y)*w+x]){
+        int blocked=0;
+        for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){
+            auto i=std::size_t(y*2+dy)*layout.w+x*2+dx;
+            if(layout.types[i]==0&&collision.types[i]!=0)++blocked;
+        }
+        if(blocked>=3){occlusion[std::size_t(y)*w+x]=1;++result.occlusionCells;}
+    }
+    auto field=hro_ambient::lightField(floor,w,h,lamps,ref.ambient,occlusion);
     // Lift dark baked floors without touching the black outside terrain.
     for(std::size_t i=0;i<field.size();++i)if(floor[i]){
         auto& z=field[i];

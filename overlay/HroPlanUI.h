@@ -137,6 +137,7 @@ inline void open(BrowEdit* editor,bool architecture=false){
             if(rock>=0)s.rockTex=g->textures[rock]->file;
             else if(!s.rocks.empty())s.rockTex=s.rocks.front();
             if(architecture){
+                s.mixMaterials=s.floors.size()>1||s.walls.size()>1||s.rocks.size()>1;
                 long long visual=0;
                 for(auto n:floors)visual+=n;
                 for(auto n:rocks)visual+=n;
@@ -305,6 +306,7 @@ inline void create(BrowEdit* editor,State& s){
         if(!s.rockTex.empty()&&util::FileIO::exists("data\\texture\\"+s.rockTex))
             rockIds.push_back(addTexture(s.rockTex));
         else rockIds.push_back(wallIds.front());
+        if(s.useMaterials&&s.mixMaterials)append(s.rocks,rockIds);
     }
     if(rockIds.empty())rockIds=wallIds;
     std::vector<unsigned char> floorMask(std::size_t(s.w)*s.h,0);
@@ -343,6 +345,7 @@ inline void create(BrowEdit* editor,State& s){
             tr("Rail variants tested / longest run: ","Variantes probadas / tramo maximo: ")+std::to_string(result.railVariants)+" / "+std::to_string(result.longestRail)+"\n"+
             tr("Measured rail meshes / verified variants / corrected pitch: ","Mallas ferroviarias medidas / variantes verificadas / pasos corregidos: ")+std::to_string(s.scene.measuredRails)+" / "+std::to_string(s.scene.verifiedVariants)+" / "+std::to_string(s.scene.adjustedPitch)+"\n"+
             tr("Neighbour / fallback rail variants: ","Variantes por vecinos / recuperadas: ")+std::to_string(s.scene.neighbourVariants)+" / "+std::to_string(s.scene.fallbackVariants)+"\n"+
+            tr("Compacted rail variants / pieces: ","Variantes / piezas con paso ajustado: ")+std::to_string(s.scene.compactVariants)+" / "+std::to_string(result.compactPieces)+"\n"+
             tr("Verified / fallback rail pieces: ","Piezas verificadas / recuperadas: ")+std::to_string(result.verifiedPieces)+" / "+std::to_string(result.fallbackPieces)+"\n"+
             tr("Longest run before terrain: ","Tramo maximo antes del relieve: ")+std::to_string(structures.maxBeforeRelief)+"\n"+
             tr("Reserved rail / assembly pads: ","Plataformas reservadas vias / conjuntos: ")+std::to_string(structures.rails.size())+" / "+std::to_string(structures.groups.size())+"\n"+
@@ -358,6 +361,7 @@ inline void create(BrowEdit* editor,State& s){
             tr("Models / lights: ","Modelos / luces: ")+std::to_string(result.models)+" / "+std::to_string(result.lights)+"\n"+
             tr("Source models / learned props: ","Modelos origen / accesorios aprendidos: ")+std::to_string(s.scene.sourceModels)+" / "+std::to_string(s.scene.models.size())+"\n"+
             tr("Props / walk-through props: ","Accesorios / transitables: ")+std::to_string(result.props)+" / "+std::to_string(result.walkableProps)+"\n"+
+            tr("Edge props / shadow cells: ","Accesorios de borde / celdas de sombra: ")+std::to_string(result.edgeProps)+" / "+std::to_string(result.occlusionCells)+"\n"+
             tr("Learned / relocated scene lights: ","Luces de escenas aprendidas / colocadas: ")+std::to_string(s.scene.learnedGroupLights)+" / "+std::to_string(result.sceneLights)+"\n"+
             tr("Structure-associated lights: ","Luces cerca de estructuras: ")+std::to_string(result.anchoredLights)+"\n"+
             tr("Lightmaps: ","Lightmaps: ")+std::to_string(result.lightmaps)+"\n"+

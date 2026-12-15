@@ -34,8 +34,11 @@ inline bool visible(const std::vector<unsigned char>& floor,int w,int h,int x,in
     }
 }
 inline std::vector<Shade> lightField(const std::vector<unsigned char>& floor,int w,int h,
-        const std::vector<Lamp>& lamps,float ambient){
+        const std::vector<Lamp>& lamps,float ambient,const std::vector<unsigned char>& occlusion={}){
     std::vector<Shade> field(std::size_t(w)*h,Shade{clamp(ambient,0.12f,0.8f),0,0,0});
+    auto rayFloor=floor;
+    if(occlusion.size()==floor.size())for(std::size_t i=0;i<floor.size();++i)
+        if(occlusion[i])rayFloor[i]=0;
     for(auto l:lamps){
         if(!std::isfinite(l.range)||l.range<=0||l.range>150)continue;
         int r=int(std::ceil(l.range/10));
@@ -46,6 +49,11 @@ inline std::vector<Shade> lightField(const std::vector<unsigned char>& floor,int
                 float a=1.0f-std::sqrt(dx*dx+dy*dy+l.height*l.height)/l.range;
                 if(a<=0)continue;
                 a=a*a*clamp(l.strength,0.0f,2.0f);
+                // Keep ambient and some scattered light behind props.
+                // A lamp inside a learned assembly still emits light.
+                if(occlusion.size()==floor.size()&&
+                   rayFloor[std::size_t(l.y)*w+l.x]&&
+                   !visible(rayFloor,w,h,x,y,l.x,l.y))a*=0.30f;
                 auto& s=field[std::size_t(y)*w+x];
                 s[0]=clamp(s[0]+a*0.8f,0,1);
                 for(int k=0;k<3;++k)s[k+1]=clamp(s[k+1]+a*clamp(l.color[k],0,1)*0.45f,0,1);

@@ -48,6 +48,10 @@ int main(){
     auto verified=chooseRailSpacing({22,8},ends);
     assert(verified.step==20&&verified.verified);
     assert(chooseRailSpacing({22,2},ends).evidence==0);
+    assert(compactRailPitch(40,20)==20);
+    assert(compactRailPitch(40,5)==40);
+    assert(compactRailPitch(20,21)==20);
+    assert(compactRailPitch(40,0)==40);
     std::vector<RailObservation> obs;
     for(int i=0;i<8;++i)obs.push_back({p[i],float(i)*22+100,150,4});
     auto np=neighbourPitch(obs,p[0],true,23);
