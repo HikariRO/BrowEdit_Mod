@@ -53,6 +53,8 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/topology_core.cpp -o /tmp/topology_core && /tmp/topology_core
       - name: Test real ein_dun02 topology and safe passage search
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/terrain_core.cpp -o /tmp/terrain_core && /tmp/terrain_core
+      - name: Test contextual surface UVs and stepped cliffs
+        run: g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/plan_surface.cpp -o /tmp/plan_surface && /tmp/plan_surface
       - name: Test progressive topology-preserving reconstruction
         run: g++ -O2 -std=c++17 -Wall -Wextra -pedantic tests/progressive_core.cpp -o /tmp/progressive_core && /tmp/progressive_core
 
@@ -219,7 +221,7 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.706`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.707`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
@@ -230,8 +232,8 @@ jobs:
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.706.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.706-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.707.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.707-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -256,10 +258,10 @@ jobs:
         with:
           name: release-candidate
           path: |
-            HikariRO-BrowEdit-Mod-v3.706.zip
-            HikariRO-BrowEdit-Mod-v3.706-update.zip
-            HikariRO-BrowEdit-Mod-v3.706.zip.sha256
-            HikariRO-BrowEdit-Mod-v3.706-update.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.707.zip
+            HikariRO-BrowEdit-Mod-v3.707-update.zip
+            HikariRO-BrowEdit-Mod-v3.707.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.707-update.zip.sha256
           if-no-files-found: error
 
   security-scan:
@@ -308,7 +310,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="v3.706"
+          tag="v3.707"
           archive="HikariRO-BrowEdit-Mod-$tag.zip"
           update="HikariRO-BrowEdit-Mod-$tag-update.zip"
           (cd candidate && sha256sum --check ../reports/VERIFIED-SHA256.txt)

@@ -2,6 +2,13 @@
 #include <cassert>
 int main(){
     using namespace hro_ambient;
+    Shade base{0.6f,0.2f,0.1f,0.05f};
+    auto upper=wallShade(base,-45,0),lower=wallShade(base,0,-45);
+    assert(upper[0]<lower[0]&&upper[1]<lower[1]&&upper[1]>=0);
+    assert(contactShade(base,0)==base&&contactShade(base,3)[0]<base[0]);
+    assert(soundTarget(13,1000,1000,85)==11);
+    assert(soundTarget(13,10000000,1000,100)==48);
+    assert(soundTarget(13,1000,0,100)==0&&soundTarget(13,1000,1000,0)==0);
     hro_minimap::Grid g{20,20,std::vector<hro_minimap::Byte>(400,1)};
     for(int y=1;y<18;++y)for(int x=1;x<18;++x)g.types[y*20+x]=0;
     auto original=g;

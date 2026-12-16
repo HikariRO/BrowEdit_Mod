@@ -21,6 +21,24 @@ inline int reserveSquare(hro_minimap::Grid& g,int x,int y,int radius,int budget)
 using Shade=std::array<float,4>; // shadow intensity, additive R/G/B
 struct Lamp {int x,y;float range,height,strength;std::array<float,3> color;};
 inline float clamp(float x,float a,float b){return (std::max)(a,(std::min)(b,x));}
+// Contact and height shading are bounded approximations, not a mesh bake.
+inline Shade contactShade(Shade s,int rocks){
+    rocks=(std::max)(0,(std::min)(4,rocks));
+    s[0]*=1.0f-0.045f*rocks;
+    for(int k=1;k<4;++k)s[k]*=1.0f-0.055f*rocks;
+    return s;
+}
+inline Shade wallShade(Shade s,float height,float other){
+    float rise=clamp((other-height)/55.0f,0,1);
+    s[0]*=0.90f-0.20f*rise;
+    for(int k=1;k<4;++k)s[k]*=0.90f-0.52f*rise;
+    return s;
+}
+inline int soundTarget(int samples,int floor,int sourceFloor,int density){
+    if(samples<=0||floor<=0||sourceFloor<=0||density<=0)return 0;
+    double desired=double(samples)*floor/sourceFloor*(std::min)(100,density)/100.0;
+    return int((std::max)(1.0,(std::min)(48.0,std::round(desired))));
+}
 inline bool visible(const std::vector<unsigned char>& floor,int w,int h,int x,int y,int tx,int ty){
     if(x<0||y<0||tx<0||ty<0||x>=w||tx>=w||y>=h||ty>=h)return false;
     int dx=std::abs(tx-x),dy=-std::abs(ty-y),sx=x<tx?1:-1,sy=y<ty?1:-1,err=dx+dy;

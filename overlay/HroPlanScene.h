@@ -36,6 +36,7 @@ struct LinearSample {
 };
 struct RailAttachment {int model;float dx,dy,dz;int parent;};
 struct LightSample {std::array<float,3> color;float range,strength;};
+struct SoundSample {std::string file;float volume,range,cycle;long width,height;};
 struct SourceLamp {LightSample sample;float x,y,z;};
 struct SceneLamp {LightSample sample;float dx,dy,height;};
 struct Reference {
@@ -49,6 +50,7 @@ struct Reference {
     std::vector<std::vector<RailAttachment>> attachments;
     int suggestedLinear=-1,railObjects=0;
     std::vector<LightSample> lights;
+    std::vector<SoundSample> sounds;
     std::vector<std::vector<SceneLamp>> groupLights;
     int learnedGroupLights=0,neighbourVariants=0,fallbackVariants=0,compactVariants=0;
     int sourceFloor=0,sourceModels=0,sourceCarts=0,sourceSupports=0,eligibleCarts=0,eligibleSupports=0,nearAttachments=0;
@@ -119,6 +121,12 @@ inline Reference capture(Map* map){
                     r.lights.push_back(sample);
                     sourceLamps.push_back({sample,5*g->width+o->position.x,5*g->height+o->position.z,o->position.y});
                 }
+        }
+        if(auto a=node->getComponent<RswSound>()){
+            if(!a->fileName.empty()&&a->fileName.size()<80&&std::isfinite(a->range)&&
+                std::isfinite(a->vol)&&std::isfinite(a->cycle)&&a->range>0&&a->vol>0&&a->cycle>0&&
+                a->width>0&&a->height>0&&r.sounds.size()<256)
+                r.sounds.push_back({a->fileName,a->vol,a->range,a->cycle,a->width,a->height});
         }
         auto m=node->getComponent<RswModel>();auto renderer=node->getComponent<RsmRenderer>();
         auto rsm=node->getComponent<Rsm>();
@@ -550,11 +558,11 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
     }
     return plan;
 }
-struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0,compactPieces=0,occlusionCells=0,edgeProps=0,junctions=0,junctionPieces=0,largeGroups=0;};
+struct Result {int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0,compactPieces=0,occlusionCells=0,edgeProps=0,junctions=0,junctionPieces=0,largeGroups=0,sounds=0,wallLightmaps=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness,
-        const std::vector<unsigned char>& rockMask,int linearSample,bool assemblies,const StructurePlan& structures){
+        const std::vector<unsigned char>& rockMask,int linearSample,bool assemblies,const StructurePlan& structures,bool sounds,bool finishLighting){
     Result result;auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
     auto collision=structures.collision;const int w=g->width,h=g->height;
     (void)assemblies;(void)minCoverage;
@@ -753,6 +761,31 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         gat->cubes[x][y]->gatType=collision.types[std::size_t(y)*gat->width+x];
     std::cout<<"HRO generation: learned groups="<<ref.groups.size()<<" placed groups="<<result.groups
         <<" straight strips="<<result.linear<<" linear pieces="<<result.railPieces<<" models="<<result.models<<" blocked GAT="<<result.blocked<<std::endl;
+    // Ambient audio is independent of lamp placement and rail RNG.
+    if(sounds&&!ref.sounds.empty()&&!floorCells.empty()&&density>0){
+        std::mt19937 audio(seed^0x61756469u);
+        auto candidates=floorCells;
+        std::shuffle(candidates.begin(),candidates.end(),audio);
+        int target=hro_ambient::soundTarget(int(ref.sounds.size()),int(positions.size()),ref.sourceFloor,density);
+        std::vector<std::pair<int,int>> placed;
+        for(int pos:candidates){
+            if(result.sounds>=target)break;
+            int x=pos%w,y=pos/w;
+            if(!hro_minimap::playable(collision,x*2,y*2)||used[std::size_t(y*2)*layout.w+x*2])continue;
+            bool clear=true;
+            for(auto q:placed)if((q.first-x)*(q.first-x)+(q.second-y)*(q.second-y)<100){clear=false;break;}
+            if(!clear)continue;
+            const auto& sample=ref.sounds[audio()%ref.sounds.size()];
+            auto c=g->cubes[x][y];
+            auto n=new Node("HRO_sound_"+std::to_string(++result.sounds),map->rootNode);
+            auto o=new RswObject();o->position=glm::vec3(x*10+5-5*w,
+                hro_relief::sample({c->h1,c->h2,c->h3,c->h4},0.5f,0.5f),y*10+5-5*h);n->addComponent(o);
+            auto a=new RswSound(sample.file);a->vol=sample.volume;a->range=sample.range;
+            a->cycle=sample.cycle;a->width=sample.width;a->height=sample.height;n->addComponent(a);
+            n->addComponent(new BillboardRenderer("data\\sound.png","data\\sound_selected.png"));
+            n->addComponent(new CubeCollider(5));placed.emplace_back(x,y);
+        }
+    }
     if(!lights||floorCells.empty()||density==0)return result;
     std::vector<hro_ambient::Lamp> lamps;
     // Distribute local light sources across the actual new floor.
@@ -837,7 +870,14 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             auto s=center(xx,yy);for(int k=0;k<4;++k)sum[k]+=s[k];++count;
         }
         if(!count)return center(x,y);
-        for(auto& c:sum)c/=float(count);return sum;
+        for(auto& c:sum)c/=float(count);
+        if(finishLighting&&rockMask.size()==floor.size()){
+            int near=0;
+            for(int yy=vy-1;yy<=vy;++yy)for(int xx=vx-1;xx<=vx;++xx)
+                if(xx>=0&&yy>=0&&xx<w&&yy<h&&rockMask[std::size_t(yy)*w+xx])++near;
+            sum=hro_ambient::contactShade(sum,near);
+        }
+        return sum;
     };
     std::map<std::string,int> cache;
     int lw=g->lightmapWidth,lh=g->lightmapHeight,n=lw*lh;
@@ -887,11 +927,24 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         if(isFloor(x,y))assign(c->tileUp,{corner(x,y,x,y),corner(x,y,x+1,y),corner(x,y,x,y+1),corner(x,y,x+1,y+1)});
         else if(rockMask.size()==floor.size()&&rockMask[std::size_t(y)*w+x])
             assign(c->tileUp,{rockShade(x,y),rockShade(x+1,y),rockShade(x,y+1),rockShade(x+1,y+1)});
-        if(c->tileSide>=0&&x+1<w&&(isFloor(x,y)||isFloor(x+1,y))){
-            auto s=center(isFloor(x,y)?x:x+1,y);assign(c->tileSide,{s,s,s,s});
+        // A wall's UV/lightmap top row belongs to its owner cube.
+        // Match the exact vertex order used by GndRenderer, and let
+        // the raised edge receive less additive light than the foot.
+        auto wallShade=[&](int vx,int vy,float height,float other){
+            auto s=rockShade(vx,vy);
+            return finishLighting?hro_ambient::wallShade(s,height,other):s;
+        };
+        if(c->tileSide>=0&&x+1<w){
+            auto n=g->cubes[x+1][y];
+            assign(c->tileSide,{wallShade(x+1,y+1,c->h4,n->h3),wallShade(x+1,y,c->h2,n->h1),
+                wallShade(x+1,y+1,n->h3,c->h4),wallShade(x+1,y,n->h1,c->h2)});
+            ++result.wallLightmaps;
         }
-        if(c->tileFront>=0&&y+1<h&&(isFloor(x,y)||isFloor(x,y+1))){
-            auto s=center(x,isFloor(x,y)?y:y+1);assign(c->tileFront,{s,s,s,s});
+        if(c->tileFront>=0&&y+1<h){
+            auto n=g->cubes[x][y+1];
+            assign(c->tileFront,{wallShade(x,y+1,c->h3,n->h1),wallShade(x+1,y+1,c->h4,n->h2),
+                wallShade(x,y+1,n->h1,c->h3),wallShade(x+1,y+1,n->h2,c->h4)});
+            ++result.wallLightmaps;
         }
     }
     result.lightmaps=int(cache.size());return result;
