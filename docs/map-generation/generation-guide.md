@@ -1,0 +1,92 @@
+# Diseño y acabado de mapas originales
+
+**Estado:** guía de desarrollo basada en pruebas externas de generación original y revisión en cliente. Las técnicas nuevas descritas aquí no están integradas automáticamente en BrowEdit Mod. La base documentada del editor es v3.707; consultar [historial de versiones](../../README.md) antes de implementar. [Pruebas, evidencia y hoja de ruta](validation-and-roadmap.md).
+
+## 1. Objetivo y límites
+
+Crear mapas originales con aspecto coherente con el cliente, reutilizando exclusivamente modelos, materiales y otros recursos disponibles en las fuentes configuradas. No duplicar la geometría ni los trazados de un mapa de referencia. La referencia sirve para aprender qué recursos utilizar, cómo se orientan sus UV, sus escalas, altura, composición y funciones.
+
+La generación y el remake no son el mismo problema. En un mapa creado de cero, diseñar la estructura desde el principio. En una revisión de acabados, conservar tamaño, distribución, puntos de interés, accesos, posiciones horizontales/rotaciones/escalas de objetos y topología útil, salvo cambio explícito. No sustituir mapas ni editar el original sin confirmación y posibilidad de recuperar la salida.
+
+## 2. Plano de terreno, rutas y biomas
+
+1. Definir dimensiones y una semilla reproducible. Diseñar rutas principales, accesos, espacios abiertos, regiones bloqueadas, puntos de interés y posibles rutas alternativas antes de dispersar decoración.
+2. En una región de varios mapas, definir el grafo de conexiones, su orientación y los materiales y alturas de sus salidas. Las conexiones deben ser naturales: p. ej., bosque → llanura → costa, montaña → paso frío → nieve; usar mapas de transición si es necesario. Evitar warps que cambian de bioma sin continuidad visual ni sentido de recorrido.
+3. Reservar un área libre alrededor de entradas, pasillos, puentes y plataformas. Comprobar tanto llegada como activación del warp; no poner decoración sólida delante.
+4. Generar el relieve con ruido de baja frecuencia y perfiles definidos por cada entorno. La variedad debe surgir de zonas coherentes y elementos de interés, no de aleatoriedad independiente por baldosa. Los senderos deben tener suficiente anchura y pendiente compatible con la navegación.
+5. Conservar el diseño y los identificadores al refinar materiales, agua o colisiones. Controlar el porcentaje de superficie transitable y la conectividad respecto de la versión precedente.
+
+## 3. Geometría GND, GAT y RSW
+
+- En las muestras GND 1.7 analizadas, una celda de terreno GND (10 unidades) corresponde a 2 × 2 celdas GAT (5 unidades). Verificar escala, orientación y versión del formato en lugar de suponer que todas las coordenadas del renderizador, archivos y servidor usan el mismo origen.
+- Crear alturas de vértices compartidos para superficies continuas (incluidas las laderas). Para un desnivel deliberado, asignar una cara vertical donde las esquinas de las celdas adyacentes realmente difieran. No cubrir con caras redundantes una ladera continua.
+- En la escritura binaria GND 1.7 probada: tras el índice superior, la primera cara vertical corresponde a +Y de la rejilla, y la segunda a +X. Confirmar la transformación al sistema interno de BrowEdit y la orientación de sus UV. Intercambiarlas produjo superficies negras y cortes en el cliente.
+- Orden: diseñar terreno y reservas → terminar plataformas, bordes y pendientes → construir caras verticales y asignar materiales/UV/lightmaps → interpolar las alturas GAT desde las esquinas finales GND → ajustar modelos/luces y comprobar colisiones.
+- La altura de una celda GAT debe evaluarse sobre la superficie GND que la contiene (interpolación bilineal para el perfil de las muestras). Verificar las cuatro esquinas, no solo el centro. Mantener la navegación de rAthena y distinguir suelo visible de GAT transitable: puentes de modelos, niveles y pasos excepcionales requieren evidencia específica.
+- Ajustar la altura del contacto real de cada modelo, no su pivote abstracto; no trasladar una estructura compuesta pieza a pieza si debe mantener su forma o su plataforma.
+
+## 4. Materiales y coordenadas UV
+
+### Clasificación por función
+
+Aprender de superficies observadas en los recursos cargados: suelo seco repetible, césped, tierra, camino, roca, pie de ladera, pendiente, pared por orientación, transición, ribera húmeda, fondo sumergido, nieve/hielo y roca volcánica. Un material apropiado para un muro o borde puede ser incorrecto para un suelo plano incluso si el archivo pertenece al mismo bioma. La clasificación debe considerar geometría, contexto y evidencia de uso, no solo el nombre del archivo ni su frecuencia.
+
+**Hallazgo V4:** una textura usada en el suelo de las cuevas llevaba una sombra oscura pintada en un lado. Al repetir un atlas 4 × 4 por todo el suelo aparecían franjas diagonales negras (no era un error de iluminación). Se sustituyó por un material de suelo rocoso repetible, dejando los materiales de borde para su función. El catálogo local de esa prueba identificaba el suelo correcto como `mjo_dun01_5` y los candidatos problemáticos como `mjo_dun01_4` y `mjo_dun01_6`. Esos identificadores son índices de la muestra externa, **no identificadores universales de texturas**. Generalizar la detección en vez de codificar esa lista para todos los mapas.
+
+### Selección y transición
+
+- Conservar la relación entre material, UV, orientación y color de vértice observada. No expandir automáticamente una subtesela de atlas a toda la textura.
+- Para un atlas periódico, exigir evidencia de una cuadrícula completa compatible. Para un atlas de transición, seleccionar la subtesela y orientación según las superficies vecinas y el borde que se necesita; no repetir una pieza con sombra o borde como si fuese un suelo.
+- Para cada variante UV válida, muestrear los colores/píxeles de los cuatro bordes. Buscar coincidencia con los materiales vecinos y con la forma de la región de transición (p. ej., cobertura césped/tierra). Un coste orientativo es la suma ponderada del error de color de bordes compartidos más penalizaciones de incompatibilidad semántica y de orientación. Optimizar localmente con orden y desempates deterministas; acotar el trabajo. Comparar con el coste de la selección inicial.
+- Generar máscaras continuas con franjas de ancho y forma variable; no elegir material por casilla al azar. Reutilizar transiciones nativas disponibles, color de vértice con cambios graduales y texturas compatibles. Si no hay atlas o muestras fiables, usar un material continuo de respaldo y reportar la limitación.
+- Analizar bordes oscuros repetidos y alta periodicidad; advertir ante patrones incompatibles con un suelo. Una métrica de error RGB ayuda a comparar bordes, pero no sustituye un render.
+- Las sombras de contacto, lightmaps, color y luz RSW deben complementar el relieve; no simular sombras repetidas usando texturas de borde como suelo. No generar archivos nuevos de texturas como requisito.
+
+## 5. Integración de agua y lava
+
+### Perfil de alturas continuo
+
+Usar una máscara de cuenca/borde y un campo de distancia firmado (distancia negativa en un lado y positiva en el otro, con convención explícita). Suavizarlo de forma determinista, respetando canales, caminos, accesos y plataformas reservados. Evaluar el mismo campo en los vértices GND compartidos; interpolar el perfil seco hacia la cota del agua y de ahí al fondo, con pendiente continua y profundidad variable apropiada.
+
+El plano de agua RSW debe cortar el **interior** de caras inclinadas: no dibujar la silueta como una sucesión de cuadrados ni fijar todas las esquinas mixtas en una sola altura. Evitar un resalte seco artificial, una banda vertical de piedra o un desnivel brusco separando orilla y suelo. Un perfil cúbico suave y monotónico en la transición permite reducir el salto de pendiente; el ancho se ajusta al bioma y a la escala del mapa. Mantener la cota, tipo y parámetros de animación de agua/lava RSW coherentes.
+
+### Materiales por entorno
+
+| Entorno | Acabado recomendado |
+|---|---|
+| Pradera | Césped, tierra húmeda y guijarros en transición gradual. |
+| Bosque | Suelo húmedo y vegetación baja compatible con la navegación. No alternar texturas de pared inconexas. |
+| Costa | Pendiente ancha de arena continua, tanto antes como después de la línea de agua. |
+| Volcán | Basalto/roca volcánica continua hacia lava, sin cambio aleatorio de cara rocosa. |
+| Hielo | Transiciones compatibles entre roca, nieve, hielo y agua, según el perfil. |
+
+Evitar una única receta de orilla para todos los biomas. Una pendiente medida en una referencia oficial no es un umbral general: la V3 elevó el desnivel para acercarse a una referencia y aun así las pruebas visuales mostraron un borde artificial. V4 redujo la pendiente y eliminó el mosaico de materiales de orilla. Evaluar la silueta, continuidad del terreno, textura y navegación conjuntamente.
+
+Recalcular estado GAT sobre el terreno final y la intersección con el nivel RSW. No abrir zonas sumergidas por defecto ni cerrar innecesariamente la orilla seca. Mantener excepciones para puentes o zonas acuáticas navegables solo cuando se justifiquen. Regenerar el minimapa desde las alturas finales y el contorno efectivo de agua, no la máscara rectangular inicial.
+
+## 6. Huellas de contacto de modelos y movilidad
+
+Separar dos conceptos:
+
+- **Envolvente visual/de colocación:** volumen completo (p. ej., la copa de un árbol), útil para evitar solapamientos indeseados, decidir densidad y acomodar objetos.
+- **Huella sólida de contacto:** geometría que realmente impide el paso a nivel del suelo, utilizada para el GAT.
+
+Para medir la huella, aprovechar las caras RSM transformadas por las matrices de renderizado, incluyendo jerarquía, pivote, escala, rotación y traslación. Intersectar la geometría con una banda de contacto inferior, proyectarla a XZ y rasterizar el polígono o unión de polígonos a GAT; añadir solo un margen pequeño de seguridad.
+
+- Árboles/palmeras: usar tronco y raíces, no la copa. Una fracción inferior del 7,5 % de altura funcionó como punto de partida experimental; adaptar a escala, geometría, raíces y evidencia del original. Bloquear al menos el contacto más cercano si el tronco es subcelda.
+- Rocas, cristales, barriles, cajas y estructuras: usar la banda inferior adecuada y la huella de la parte sólida. En conjuntos unir huellas por pieza; preservar los huecos transitables entre ellas.
+- Vegetación baja y accesorios: permitir el paso solo cuando la evidencia geométrica o GAT observado lo avale. No desbloquear indiscriminadamente objetos sólidos.
+- Estructuras elevadas, puentes y raíles: distinguir apoyos, plataforma transitable y espacio inferior. No confundir caja envolvente con colisión; las estructuras complejas y animadas sin geometría fiable requieren reserva conservadora o intervención manual.
+
+Comprobar presupuesto de bloqueo, corredores, anillo de paso y acceso a los warps después de aceptar cada composición. Ajustar la densidad al área útil; no rellenar el mapa solo para imitar una cantidad de objetos. La colocación horizontal y la huella sólida son independientes de la altura final de apoyo.
+
+**Diagnóstico propuesto:** superposición de GAT, envolvente visual y huella sólida por modelo; contadores de modelos analizados, huellas aproximadas, recursos faltantes, celdas bloqueadas/recuperadas y rechazos por acceso. Una huella inferida no es la colisión exacta del motor.
+
+## 7. Exportación y compatibilidad cliente/servidor
+
+Entregar, para un mapa dependiente de recursos existentes, únicamente los archivos propios del mapa (`GND`, `GAT`, `RSW` y BMP de minimapa en su ruta efectiva). Validar que referencias de texturas/modelos, sonidos e índices de lightmap se resuelvan con el orden y encoding de las fuentes activas. Mantener nombres binarios correctos (incluidas rutas no ASCII).
+
+Al exportar bajo un nombre que ya existía, comprobar posibles alias activos de mapas/minimapas en `resnametable.txt`: un archivo generado correcto puede seguir mostrándose como un mapa antiguo si el cliente redirige el recurso. Mostrar destino esperado y destino resuelto; advertir sin modificar automáticamente la tabla de nombres.
+
+Tras modificar GAT, es necesario regenerar el mapcache del emulador para que la navegación del servidor coincida con el mapa del cliente. El editor no debe modificar ni desplegar el servidor automáticamente. Guardar de forma transaccional y verificar los archivos exportados antes de aceptar la salida. No redistribuir modelos ni texturas existentes en el paquete.
+

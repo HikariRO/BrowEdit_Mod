@@ -2,6 +2,10 @@
 
 Versión personalizada de [BrowEdit3](https://github.com/Borf/BrowEdit3) para crear mapas de HikariRO.
 
+## Documentación técnica
+
+Consulta [docs/](docs/README.md) para los criterios de generación de mapas originales, acabados de terreno, agua y lava, colisiones de modelos, pruebas de regresión y mejoras pendientes. Se distinguen las técnicas probadas externamente de las funciones ya integradas en el editor.
+
 ## Generador procedural
 
 Esta versión añade una plantilla **Procedural** en `File > New` con:
