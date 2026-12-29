@@ -15,4 +15,4 @@ La documentación de esta carpeta reúne criterios aplicables a futuros mapas, r
 - No considerar una previsualización, una comprobación binaria o una prueba sintética como una prueba completa en el cliente real.
 - Vincular las incidencias de implementación a estos documentos. Referencia inicial: [incidencia #1](https://github.com/HikariRO/BrowEdit_Mod/issues/1).
 
-Última revisión: 2026-12-29 (aprendizajes de las iteraciones V1–V4 de la región de pruebas).
+Última revisión: 2026-12-29 (aprendizajes de las iteraciones V1–V6.3 de la región de pruebas, accesos, iluminación volcánica y minimapas).
