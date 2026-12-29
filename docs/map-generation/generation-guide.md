@@ -16,6 +16,15 @@ La generación y el remake no son el mismo problema. En un mapa creado de cero, 
 4. Generar el relieve con ruido de baja frecuencia y perfiles definidos por cada entorno. La variedad debe surgir de zonas coherentes y elementos de interés, no de aleatoriedad independiente por baldosa. Los senderos deben tener suficiente anchura y pendiente compatible con la navegación.
 5. Conservar el diseño y los identificadores al refinar materiales, agua o colisiones. Controlar el porcentaje de superficie transitable y la conectividad respecto de la versión precedente.
 
+### Accesos y uniones entre mapas (V5–V6.2)
+
+Un acceso debe pertenecer al camino que lo precede, no ser un rectángulo de la textura de destino superpuesto alrededor del warp. Extender el material local hasta el borde útil del mapa y construir hombros irregulares con las transiciones nativas disponibles. En el mapa vecino, mantener su propio material: la continuidad del recorrido no exige copiar la textura del otro bioma. Utilizar mapas intermedios para cambios climáticos importantes.
+
+- Revisar cada acceso en ambos sentidos, desde su llegada hasta el portal, y comparar con el camino inmediatamente anterior. Una unión ya coherente no necesita modificación.
+- Para eliminar un parche antiguo, revisar conjuntamente material, UV y tinte RGB de la baldosa: sustituir la textura puede dejar una silueta oscura causada por su color previo. Ajustar solo los tintes incongruentes, preservando las sombras reales y lightmaps.
+- Si se añade un destino, crear una bifurcación y una entrada reales; no colocar un warp en medio de un camino sin conexión visual. Abrir únicamente el área GAT imprescindible, conservar la conexión con la componente transitable y retirar solo los modelos que interfieran con la nueva ruta.
+- Utilizar los mismos metadatos de accesos para el plano regional, los puntos del minimapa y los carteles. Diferenciar salidas que comparten un lateral (p. ej., noreste y sureste) e informar del camino real que debe recorrerse en una bifurcación o un ramal sin salida.
+
 ## 3. Geometría GND, GAT y RSW
 
 - En las muestras GND 1.7 analizadas, una celda de terreno GND (10 unidades) corresponde a 2 × 2 celdas GAT (5 unidades). Verificar escala, orientación y versión del formato en lugar de suponer que todas las coordenadas del renderizador, archivos y servidor usan el mismo origen.
@@ -41,6 +50,20 @@ Aprender de superficies observadas en los recursos cargados: suelo seco repetibl
 - Generar máscaras continuas con franjas de ancho y forma variable; no elegir material por casilla al azar. Reutilizar transiciones nativas disponibles, color de vértice con cambios graduales y texturas compatibles. Si no hay atlas o muestras fiables, usar un material continuo de respaldo y reportar la limitación.
 - Analizar bordes oscuros repetidos y alta periodicidad; advertir ante patrones incompatibles con un suelo. Una métrica de error RGB ayuda a comparar bordes, pero no sustituye un render.
 - Las sombras de contacto, lightmaps, color y luz RSW deben complementar el relieve; no simular sombras repetidas usando texturas de borde como suelo. No generar archivos nuevos de texturas como requisito.
+
+### Iluminación y diferenciación de roca volcánica (V6.3)
+
+Un bioma cálido no debe quedar teñido de rojo por completo. En Scorched Volcano, el material de roca rugosa, el tinte rojizo de superficies GND y los colores direccional/ambiental RSW se acumulaban y hacían poco legible el suelo. Las capturas de referencia mostraron que la lava puede llevar el color intenso mientras las plataformas secas mantienen tonos de roca y ceniza.
+
+Para revisar acabados:
+
+1. Diagnosticar por separado la textura base/UV, el color RGB de la baldosa, los lightmaps y la iluminación RSW. Comparar capas antes de modificar la geometría.
+2. Elegir roca meteorizada repetible para la plataforma seca; conservar basalto más rugoso en laderas, márgenes y roca cercana a lava. Seleccionar por relieve y distancia a la orilla, no por una cuadrícula aleatoria.
+3. Variar la luminosidad del sendero de manera suave dentro de la misma familia de piedra. No dibujar una carretera gris rectangular sobre la roca; la transición puede apoyarse en diferencias de color moderadas y materiales de borde compatibles.
+4. Moderar los colores direccional y ambiental RSW, conservando el ángulo de luz, las sombras horneadas, los objetos y los parámetros de agua/lava si el problema es visual. Leer y escribir esos campos según la versión RSW, no por desplazamientos binarios universales.
+5. Previsualizar el acceso, las zonas abiertas y la orilla; confirmar en el cliente que la lava sigue animada y destaca frente al suelo sin provocar zonas saturadas, negras o cortes rectos. Una vista cenital aproximada no reproduce el render 3D del cliente.
+
+En la revisión externa V6.3 se añadió únicamente una referencia de suelo existente del catálogo (etiquetada localmente `mjo_dun01_5`), no un archivo de textura. Se conservaron las alturas y todos los registros de objetos. La prueba visual definitiva sigue pendiente.
 
 ## 5. Integración de agua y lava
 
@@ -82,11 +105,24 @@ Comprobar presupuesto de bloqueo, corredores, anillo de paso y acceso a los warp
 
 **Diagnóstico propuesto:** superposición de GAT, envolvente visual y huella sólida por modelo; contadores de modelos analizados, huellas aproximadas, recursos faltantes, celdas bloqueadas/recuperadas y rechazos por acceso. Una huella inferida no es la colisión exacta del motor.
 
-## 7. Exportación y compatibilidad cliente/servidor
+## 7. Minimapas con salidas reales
+
+Generar el minimapa desde las superficies GND finales, las huellas visuales RSW y la intersección real de agua/lava. Los puntos rojos son una capa de navegación separada: construirla a partir de las coordenadas de **activación** de portales, no de las coordenadas de llegada del mapa destino ni de huecos supuestos en la geometría.
+
+- Admitir metadatos de accesos suministrados por el diseñador o importados de la configuración del servidor. Incluir warps normales y puertas de instancia controladas por scripts (por ejemplo, entrada/salida de granja y establo). No inferir un destino de un píxel rojo ni generar automáticamente un script de servidor.
+- Comprobar dimensiones, orientación, escala y rectángulo útil del BMP. En las muestras externas, GAT tiene origen sur, +Y hacia el norte y el BMP origen superior; el mapa completo se representa en 256 × 256 sin márgenes. En este caso concreto, para una celda GAT `(x,y)` y rejilla `W × H`:
+  - `px = floor((x + 0.5) * bmpWidth / W)`
+  - `py = floor((H - y - 0.5) * bmpHeight / H)`
+  - Si hay márgenes, giro, recorte o conservación de aspecto, aplicar la transformación real del renderizador sobre el rectángulo útil. No presuponer la fórmula anterior para otros formatos.
+- Validar que el centro del portal esté dentro del mapa y que la activación/llegada sea alcanzable por GAT. Dibujar un punto rojo pequeño, legible a escala reducida, con contorno oscuro cuando sea necesario sobre lava o terrenos rojizos. En V6.3 se usó núcleo de 5 píxeles y contorno de un píxel en BMP de 256 × 256.
+- No desplazar el marcador para que quede más bonito: si se acerca al borde, recortar el símbolo sin mover su centro. No añadir puntos falsos en carteles o bifurcaciones sin warp.
+- Si solo cambian los marcadores, partir del minimapa aprobado más reciente y preservar los píxeles fuera de las áreas de marcación. Si cambia un acabado, actualizar el minimapa correspondiente sin perder las siluetas de los modelos ni mejoras previas.
+
+## 8. Exportación y compatibilidad cliente/servidor
 
 Entregar, para un mapa dependiente de recursos existentes, únicamente los archivos propios del mapa (`GND`, `GAT`, `RSW` y BMP de minimapa en su ruta efectiva). Validar que referencias de texturas/modelos, sonidos e índices de lightmap se resuelvan con el orden y encoding de las fuentes activas. Mantener nombres binarios correctos (incluidas rutas no ASCII).
 
 Al exportar bajo un nombre que ya existía, comprobar posibles alias activos de mapas/minimapas en `resnametable.txt`: un archivo generado correcto puede seguir mostrándose como un mapa antiguo si el cliente redirige el recurso. Mostrar destino esperado y destino resuelto; advertir sin modificar automáticamente la tabla de nombres.
 
-Tras modificar GAT, es necesario regenerar el mapcache del emulador para que la navegación del servidor coincida con el mapa del cliente. El editor no debe modificar ni desplegar el servidor automáticamente. Guardar de forma transaccional y verificar los archivos exportados antes de aceptar la salida. No redistribuir modelos ni texturas existentes en el paquete.
+Tras modificar GAT, es necesario regenerar el mapcache del emulador para que la navegación del servidor coincida con el mapa del cliente. Si GAT permanece idéntico, una revisión únicamente de materiales GND, iluminación RSW o minimapa no requiere regenerar el mapcache. Las modificaciones de scripts/warps se prueban independientemente en el emulador. El editor no debe modificar ni desplegar el servidor automáticamente. Guardar de forma transaccional y verificar los archivos exportados antes de aceptar la salida. No redistribuir modelos ni texturas existentes en el paquete.
 
