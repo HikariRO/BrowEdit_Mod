@@ -117,6 +117,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Stage and verify standalone Python runtime
+        shell: pwsh
+        run: |
+          python .github/scripts/package-hybrid.py hybrid-stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Install structural remake overlay
         shell: pwsh
         run: |
@@ -230,8 +236,7 @@ jobs:
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
           "HikariRO BrowEdit Mod v3.707-hybrid-test`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
-          python .github/scripts/package-hybrid.py "$root"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item hybrid-stage/hybrid "$root/" -Recurse
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
