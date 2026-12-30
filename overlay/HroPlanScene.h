@@ -875,10 +875,11 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         if(!count)return center(x,y);
         for(auto& c:sum)c/=float(count);
         if(finishLighting&&rockMask.size()==floor.size()){
-            int near=0;
+            // Windows headers define "near" as a legacy macro.
+            int rockContactCount=0;
             for(int yy=vy-1;yy<=vy;++yy)for(int xx=vx-1;xx<=vx;++xx)
-                if(xx>=0&&yy>=0&&xx<w&&yy<h&&rockMask[std::size_t(yy)*w+xx])++near;
-            sum=hro_ambient::contactShade(sum,near);
+                if(xx>=0&&yy>=0&&xx<w&&yy<h&&rockMask[std::size_t(yy)*w+xx])++rockContactCount;
+            sum=hro_ambient::contactShade(sum,rockContactCount);
         }
         return sum;
     };
