@@ -18,7 +18,10 @@ mkdir -p "$work/db"
 printf 'DatabaseDirectory %s\nDatabaseMirror database.clamav.net\n' "$work/db" > "$work/freshclam.conf"
 freshclam --config-file="$work/freshclam.conf" --stdout
 clamscan --database="$work/db" --version
+# Bundled Python/SciPy increases the archive scan workload. Keep a finite
+# per-file time limit and the fail-closed alerts; scan both ZIPs and extracted files.
 clamscan --database="$work/db" --recursive --infected --alert-exceeds-max=yes \
+  --max-scantime=600000 \
   --max-filesize=128M --max-scansize=512M --max-files=100000 \
   "$source_dir" "$work/extracted"
 echo "RESULT: no detections reported by ClamAV. Not a guarantee of safety."
