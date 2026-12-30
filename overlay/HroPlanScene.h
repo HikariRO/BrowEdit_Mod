@@ -476,9 +476,11 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
         for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
         if(candidates.size()>20000)candidates.resize(20000);
         const int desired=(std::min)(90,(std::max)(2,int(floorCells.size())*density/8500));
+        const hro_style::ClearIndex searchIndex(layout,plan.used);
+        bool staticSearch=true;
         auto sample=[&](const LinearSample& m,float x,float y,hro_style::TrackCell& out){
             auto rect=hro_style::footprint(x,y,m.alongX?m.length/2:m.width/2,m.alongX?m.width/2:m.length/2);
-            if(!hro_style::clear(layout,rect,plan.used)){++plan.spaceReject;return false;}
+            if(!(staticSearch?searchIndex.clear(rect):hro_style::clear(layout,rect,plan.used))){++plan.spaceReject;return false;}
             // Height is deliberately not consulted until the pad is planned.
             out={x,y,0,rect};return true;
         };
@@ -504,6 +506,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
             if(sa!=sb)return sa>sb;
             return a.count*ref.linear[a.variant].pitch>b.count*ref.linear[b.variant].pitch;
         });
+        staticSearch=false; // reservations now change after each accepted run
         for(const auto& c:runs){
             if(int(plan.rails.size())>=desired)break;
             const auto& m=ref.linear[c.variant];

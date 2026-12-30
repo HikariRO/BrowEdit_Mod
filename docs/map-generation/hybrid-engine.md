@@ -1,0 +1,43 @@
+# Motor híbrido experimental (rama hro_hybrid_engine)
+
+Base: v3.707, commit `5f8af061dfefd8d55f5caf1e7cba1ac6d0684488`. Esta rama no publica releases ni cambia main. Su ZIP completo y ZIP de actualización se producen bajo HRO_BrowEdit y conservan la revisión de seguridad. No requieren instalar Python, no hacen descargas al generar mapas y no usan servicios de IA ni APIs.
+
+## Revisión del motor y decisiones
+
+El repositorio aplica un parche y overlays sobre BrowEdit3 v3.639. C++ controla OpenGL, datos GND/GAT/RSW, topología, geometría, ensamblajes, objetos, luces, UV y escritura; Python no sustituye esos lectores ni toca el proyecto activo. Las guías [generación](generation-guide.md), [arquitectura](architecture-and-multilevel.md) y [validación](validation-and-roadmap.md) son la especificación de las siguientes fases. Las pruebas externas no equivalen a funciones integradas en el editor.
+
+- **HroPlanStyle/Scene:** la búsqueda ferroviaria consulta cientos de miles de rectángulos sobre una máscara estable. Un índice acumulado de celdas no disponibles permite responder en O(1) por rectángulo. La selección, los rechazos, la semilla y el orden permanecen iguales. Cuando se comienzan a aceptar y marcar reservas vuelve a la comprobación nativa dinámica. No se usa un índice obsoleto.
+- **HroPlanRock:** Python (SciPy) calcula la distancia Manhattan acotada sobre vértices compartidos mientras se muestra el plano previo. Solo se usa si el resultado ya está listo, la máscara/dimensiones/anchura coinciden y cada valor coincide con C++. Si no, C++ calcula inmediatamente. La comparación redundante es deliberada durante la etapa experimental. Si el usuario cambia el plano o crea antes de recibir respuesta, no espera ni usa datos antiguos.
+- **HroPlanUI:** copia numérica del resultado final (alturas GND, presencia de caras +X/+Y, alturas y tipos GAT) a un worker aislado. Python usa NumPy/SciPy para validar conectividad de cuatro vecinos excluyendo última fila/columna, tipos, finitud, saltos GND sin cara, caras redundantes, interpolación por los dos triángulos del editor y aristas de marcha. Las diferencias de altura GND/GAT son avisos: las plataformas elevadas requieren evidencia del modelo. El informe en castellano añade tiempos, backend de laderas y diagnóstico de hardware. Se puede recuperar en Archivo > Ultimo informe de generacion.
+- **Hardware:** CPU y memoria disponible controlan la decisión de lanzar el precálculo (mínimo 2 procesadores lógicos, 256 MiB disponibles); la auditoría necesita 128 MiB libres. Se informan adaptadores activos y se acotan pools numéricos a un hilo. No se usa GPU en esta etapa (no se justifica añadir CUDA ni descargar modelos). Un trabajo de cada clase como máximo, temporales únicos, timeout de 30 s, ejecución sin shell y sin acceso a los punteros del mapa. Una falta del runtime o fallo Python no invalida el resultado nativo.
+- **Distribución:** Python 3.12 local, NumPy 2.3.5, SciPy 1.17.0, licencias y dependencias incluidas por CI. El intérprete se ejecuta con -I -B y ruta absoluta junto al ejecutable. El runtime se prepara durante la compilación, no durante el uso.
+
+## Prueba comparativa inicial, 30-12-2026
+
+Entorno de pruebas Linux del agente (9 CPU lógicas, ~9,7 GiB RAM), g++ -O2 y Python 3.12.16; no Windows ni cliente Ragnarok. Las cifras son de microbenchmarks, no FPS ni tiempo de generación del editor completo.
+
+| Prueba | Referencia | Experimental | Calidad |
+|---|---:|---:|---|
+| 450.000 consultas de espacio, GAT 1024×1024, ejecución local | 76,36 ms | 4,09 ms construcción + 5,87 ms consultas | 335.506 aceptaciones idénticas, sin divergencias |
+| Laderas GND 512×512, máscara sintética ~27 % suelo (máscaras RNG distintas de densidad comparable para tiempos) | C++ 11,44 ms mediana | SciPy 9,57 ms kernel; 1.247 ms mediana con proceso completo | equivalencia exacta probada en máscaras pequeñas aleatorias, vacías y llenas, anchuras 1/4/12; en editor se verifica cada resultado |
+| Auditoría de mapa sintético 96×80 GND / 192×160 GAT | C++ scan 0,53 ms (solo conectividad) | Python 3,5 ms (auditoría más amplia); 849 ms mediana proceso completo bajo carga | 30.211 celdas, una región, mayor 30.211; sin errores ni avisos de geometría |
+
+El microbenchmark de consultas varía con la carga. La mejora observada en esa operación (aprox. 7,7× en la ejecución citada) no puede extrapolarse a un mapa. Python añade análisis y extensibilidad, no garantiza acelerar el cálculo pequeño. Por eso se anticipa el cálculo en segundo plano y se mantiene C++ como ruta rápida. Los tests no usan recursos propietarios nuevos.
+
+## Próximas fases basadas en las guías
+
+1. **P1:** colisiones por huella de contacto RSM, máscaras de restricciones por objeto, evidencia de superficies elevadas y perfiles de navegación (no asumir dos niveles simultáneos en un GAT). Añadir pruebas sintéticas con escalera y aeronave, no abrir sólidos.
+2. **P2:** familias y conjuntos arquitectónicos, reservas de accesos; perfiles de agua y lava con campos de distancia; elección contextual de texturas/UV y coste de bordes. No copiar geometría ni planos de mapas oficiales.
+3. **P3:** auditoría binaria de índices, referencias, alias, lightmaps, Quadtree RSW (semiextensiones/centros/contención/jerarquía: corrección del puerto V6 confirmada por el usuario) y exportación transaccional. El nuevo worker actual no comprueba RSW ni agua.
+4. **P3/P4:** metadatos de accesos y minimapas, conexiones regionales, perfiles de biomas, pruebas visuales y cliente/servidor. No modificar scripts ni cache del servidor automáticamente.
+5. Medir tiempos de **captura, planificación, relieve, escena, horneado y exportación** de mapas representativos de igual semilla/dimensiones y comprobar memoria, hashes y render real antes de sustituir algoritmos existentes. Mantener el código nativo para las operaciones que gane.
+
+## Repetir pruebas
+
+```bash
+python -m pip install -r hybrid/requirements.txt
+g++ -O2 -std=c++20 tests/hybrid_core.cpp -o /tmp/hro_hybrid_core
+HRO_HYBRID_TEST_EXE=/tmp/hro_hybrid_core python tests/test_hybrid.py
+```
+
+La CI Windows compila y comprueba el runtime incluido en ambos paquetes; después mantiene inspección ZIP y escaneo ClamAV. No publica versiones oficiales desde esta rama. El resultado debe probarse con los recursos autorizados del usuario en el cliente real. No se garantiza una mayor calidad visual hasta esa comprobación.

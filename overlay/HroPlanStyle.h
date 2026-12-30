@@ -261,6 +261,28 @@ inline bool clear(const hro_minimap::Grid& g,Rect r,const std::vector<unsigned c
     }
     return true;
 }
+// Immutable summed-area table for the candidate-search phase only.
+// Rebuild or use clear() once reservations change.
+struct ClearIndex {
+    int w,h;
+    std::vector<int> sums;
+    ClearIndex(const hro_minimap::Grid& g,const std::vector<unsigned char>& used):
+        w(g.w),h(g.h),sums(std::size_t(w+1)*(h+1),0){
+        for(int y=0;y<h;++y){
+            int row=0;
+            for(int x=0;x<w;++x){
+                auto i=std::size_t(y)*w+x;
+                row+=!hro_minimap::playable(g,x,y)||(!used.empty()&&used[i]);
+                sums[std::size_t(y+1)*(w+1)+x+1]=sums[std::size_t(y)*(w+1)+x+1]+row;
+            }
+        }
+    }
+    bool clear(Rect r)const{
+        if(r.x0<1||r.y0<1||r.x1>=w-2||r.y1>=h-2||r.x0>r.x1||r.y0>r.y1)return false;
+        auto at=[&](int x,int y){return sums[std::size_t(y)*(w+1)+x];};
+        return at(r.x1+1,r.y1+1)-at(r.x0,r.y1+1)-at(r.x1+1,r.y0)+at(r.x0,r.y0)==0;
+    }
+};
 inline void mark(const hro_minimap::Grid& g,Rect r,std::vector<unsigned char>& used){
     for(int y=r.y0;y<=r.y1;++y)for(int x=r.x0;x<=r.x1;++x)used[std::size_t(y)*g.w+x]=1;
 }

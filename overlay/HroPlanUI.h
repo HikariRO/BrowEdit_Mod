@@ -15,6 +15,7 @@
 #include "HroPlanRelief.h"
 #include "HroPlanRock.h"
 #include "HroPlanSurface.h"
+#include "HroPlanHybrid.h"
 #include "HroPlanStyle.h"
 #include <browedit/util/FileIO.h>
 #include <browedit/Localization.h>
@@ -53,6 +54,8 @@ struct State {
     std::vector<std::string> textures;
     std::string floorTex,wallTex,message,report;
     bool showReport=false;
+    unsigned long long auditId=0;
+    std::string auditReport;
 };
 inline State& state(){static State s;return s;}
 inline void open(BrowEdit* editor,bool architecture=false){
@@ -252,6 +255,14 @@ inline void rebuild(State& s){
     else if(s.mode==3)s.plan=hro_plan::illustrated(s.raster,s.w,s.h,s.samples);
     else s.plan=hro_plan::convert(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold);
     s.stats=hro_plan::scan(s.plan.gat);s.dirty=false;
+    if(s.architecture&&s.rockBanks&&s.stats.regions==1){
+        try{
+            hro_hybrid::Bytes mask(std::size_t(s.w)*s.h);
+            for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)
+                mask[std::size_t(y)*s.w+x]=hro_plan::floor(s.plan.gat,x,y);
+            hro_hybrid::scheduleBanks(std::move(mask),s.w,s.h,s.bankWidth);
+        }catch(...){/* Native path remains available. */}
+    }
 }
 inline void loadTextures(State& s){
     s.textures.clear();
@@ -290,6 +301,7 @@ inline int tile(Gnd* g,short texture,const hro_surface::Finish& f={}){
     g->tiles.push_back(t);return int(g->tiles.size())-1;
 }
 inline void create(BrowEdit* editor,State& s){
+    const auto start=std::chrono::steady_clock::now();
     std::string name=s.name;
     if(name.empty()||name.size()>24||name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
         throw std::runtime_error(tr("Use 1-24 letters, numbers or underscores.","Usa 1-24 letras, numeros o guiones bajos."));
@@ -352,7 +364,8 @@ inline void create(BrowEdit* editor,State& s){
     std::vector<unsigned char> floorMask(std::size_t(s.w)*s.h,0);
     for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x)floorMask[std::size_t(y)*s.w+x]=floor(x,y);
     // Expand only the visible relief, never the walkability mask.
-    auto banks=hro_rock::build(floorMask,s.w,s.h,s.bankWidth);
+    auto bankResult=hro_hybrid::takeBanks(floorMask,s.w,s.h,s.bankWidth);
+    auto& banks=bankResult.banks;
     std::vector<unsigned char> rockMask(floorMask.size(),0);
     const bool finishes=s.architecture&&s.useMaterials&&s.learnedFinishes;
     const bool cliffs=banksEnabled&&s.cliffFinishes;
@@ -461,6 +474,35 @@ inline void create(BrowEdit* editor,State& s){
         s.showReport=true;
     }
     g->recalculateNormals();map->changed=true;
+    const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
+    if(!s.architecture)s.report.clear();
+    s.report+="\n"+std::string(tr("Native generation time: ","Tiempo de generacion C++: "))+std::to_string(elapsed)+" ms";
+    s.report+="\nLaderas: "+std::string(bankResult.python?"Python/SciPy (precalculo verificado contra C++)":"C++ nativo (sin espera)");
+    if(bankResult.python)s.report+="; tiempo del precalculo: "+std::to_string(bankResult.millis)+" ms";
+    s.showReport=true;
+    s.auditReport.clear();s.auditId=0;
+    try{
+        // Copy values on the UI thread, not editor pointers. The audit
+        // does not delay editing or interfere with undo/export.
+        if(g->width!=s.w||g->height!=s.h||gat->width!=s.w*2||gat->height!=s.h*2)
+            throw std::runtime_error("Dimensiones inesperadas");
+        hro_hybrid::Bytes snapshot{'H','R','O','A','U','D','0','1'};
+        snapshot.reserve(16+std::size_t(s.w)*s.h*85);
+        hro_hybrid::append(snapshot,std::uint32_t(s.w));hro_hybrid::append(snapshot,std::uint32_t(s.h));
+        for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x){
+            auto c=g->cubes[x][y];
+            for(float z:{c->h1,c->h2,c->h3,c->h4})hro_hybrid::append(snapshot,z);
+            hro_hybrid::append(snapshot,std::uint8_t((c->tileSide>=0?1:0)|(c->tileFront>=0?2:0)));
+        }
+        for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x){
+            auto c=gat->cubes[x][y];
+            for(float z:{c->h1,c->h2,c->h3,c->h4})hro_hybrid::append(snapshot,z);
+            hro_hybrid::append(snapshot,std::uint8_t(c->gatType>=0&&c->gatType<=6?c->gatType:255));
+        }
+        s.auditId=hro_hybrid::launch(std::move(snapshot));
+        s.auditReport=s.auditId?"Auditoria Python local en segundo plano...":"Auditoria omitida (recursos insuficientes o trabajo anterior en curso); se conserva C++.";
+    }catch(...){s.auditReport="Auditoria Python no disponible; se conserva el resultado C++.";}
+
     auto raw=map.get();
     editor->mapViews.push_back(MapView(raw,root+".rsw#0"));
     editor->mapViews.back().viewWater=false;
@@ -469,11 +511,16 @@ inline void create(BrowEdit* editor,State& s){
 }
 inline void draw(BrowEdit* editor){
     auto& s=state();
+    if(s.auditId&&hro_hybrid::poll(s.auditId,s.auditReport))s.auditId=0;
     const char* reportId=tr("Generation report###HroPlanReport","Informe de generacion###HroPlanReport");
     if(s.showReport){ImGui::OpenPopup(reportId);s.showReport=false;}
     if(ImGui::BeginPopupModal(reportId,nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-        ImGui::TextUnformatted(s.report.c_str());
-        if(ImGui::Button(tr("Copy report","Copiar informe")))ImGui::SetClipboardText(s.report.c_str());
+        ImGui::BeginChild("HroReportScroll",ImVec2(650,420),false);
+        ImGui::TextWrapped("%s",s.report.c_str());
+        ImGui::Separator();
+        ImGui::TextWrapped("%s",s.auditReport.c_str());
+        ImGui::EndChild();
+        if(ImGui::Button(tr("Copy report","Copiar informe")))ImGui::SetClipboardText((s.report+"\n"+s.auditReport).c_str());
         ImGui::SameLine();if(ImGui::Button(tr("Close","Cerrar")))ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -494,7 +541,7 @@ inline void draw(BrowEdit* editor){
         ImGui::SliderInt(tr("Terrain relief","Relieve del terreno"),&s.relief,0,30);
         ImGui::Checkbox(tr("Rock banks (non-walkable)","Laderas rocosas (no transitables)"),&s.rockBanks);
         if(s.rockBanks){
-            ImGui::SliderInt(tr("Rock bank width GND","Anchura ladera GND"),&s.bankWidth,2,8);
+            if(ImGui::SliderInt(tr("Rock bank width GND","Anchura ladera GND"),&s.bankWidth,2,8))s.dirty=true;
             ImGui::SliderInt(tr("Rock bank rise","Altura ladera"),&s.bankRise,25,100);
             ImGui::Checkbox(tr("Stepped rock walls","Paredes rocosas escalonadas"),&s.cliffFinishes);
             if(s.cliffFinishes)ImGui::SliderInt(tr("Cliff step height","Altura de escalon rocoso"),&s.wallHeight,10,100);
