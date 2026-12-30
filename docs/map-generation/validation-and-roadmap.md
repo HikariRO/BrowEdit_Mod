@@ -1,6 +1,6 @@
 # Validación, regresiones y hoja de ruta
 
-[Volver al índice](../README.md) · [Guía de generación](generation-guide.md) · [Incidencia #1](https://github.com/HikariRO/BrowEdit_Mod/issues/1)
+[Volver al índice](../README.md) · [Guía de generación](generation-guide.md) · [Arquitectura y navegación sobre modelos](architecture-and-multilevel.md) · [Incidencia #1](https://github.com/HikariRO/BrowEdit_Mod/issues/1)
 
 ## 1. Estado de partida del editor
 
@@ -43,6 +43,18 @@ Conjunto de 12 mapas originales (9 campos y 3 pasos de transición). Las pruebas
 
 La comparación V4 de antes/después fue una visualización diagnóstica a partir de GND, texturas y UV reales con luz/agua aproximadas, sin renderizar los objetos RSW. Las siguientes pruebas del usuario confirmaron una mejora visual y descubrieron problemas adicionales en las conexiones y el volcán. La previsualización V6.3 también es aproximada; **la prueba de cliente y la recarga de scripts quedan pendientes de aceptación definitiva**. La validación no certifica animación de agua, render exacto, contacto de todas las mallas ni navegación del servidor.
 
+### 2.1. Ampliación: granja, puerto e interiores (30-12-2026)
+
+Los casos nuevos se detallan en [arquitectura, accesos y superficies transitables sobre modelos](architecture-and-multilevel.md#6-casos-externos-documentados-30-12-2026). No duplican el trazado de ningún mapa preexistente: en escaleras y conjuntos se aprende exclusivamente la geometría/perfil local asociado a modelos disponibles en el cliente.
+
+- Granja V0.9 y establo: 249 instancias RSW y 5.656 celdas transitables preservadas, incluidos accesos de parcelas y trabajadores. Revisión de superficies, no reconstrucción de GAT.
+- Greenleaf Harbor V1/V2: nuevo puerto de inicio interconectado, edificios costeros con puertas alineadas, dos barcos y terminal aérea futura. Puerta y salida, reserva de explanada y colisiones separados; la V2 tenía 16.788 celdas transitables.
+- Centro V2: escalera GAT incorrecta, reparada a partir de la segunda instancia equivalente, con 20 celdas afectadas y 4 recuperadas. GND/RSW sin cambios. Generar el minimapa desde el trazado real.
+- Greenleaf Harbor V3: rectángulos de colisión excesivos por aeronave suspendida/embarque, sustituidos por perfil local con alturas, escalera, rellanos y límites. 644 celdas recuperadas (17.432 en total), 178 transitables en la estructura; una componente. Aristas coincidentes en las celdas transitables de la estructura. GND/RSW idénticos; único registro del mapcache modificado. Entrada del Centro alineada a la última fila libre, retorno fuera del trigger y marcador actualizado.
+- Carteles: las flechas codificadas en UTF-8/CP949 no se mostraban bien en el cliente; el usuario confirmó el funcionamiento de los enlaces de navegación nativos con coordenadas de las salidas reales. Direcciones ASCII y enlaces al NPC/warp local funcionan sin modificar el binario; al mover un acceso, verificar señal y minimapa. Diferenciar servicio futuro de salida activa.
+
+Los resultados son comprobaciones de datos y de perfiles estáticos. La estructura elevada de la terminal y la posición final del Centro requieren comprobación visual en el cliente; no deben presentarse como una nueva función del editor ni como aprobación visual definitiva.
+
 ## 3. Pruebas que deben incorporarse
 
 Evitar almacenar recursos propietarios en fixtures. Usar geometría/colores sintéticos reproducibles y, cuando proceda, ejecutar una comprobación local opcional contra recursos autorizados cargados en el editor. Los casos con modelos complejos deben poder expresar aproximación o aviso.
@@ -51,6 +63,9 @@ Evitar almacenar recursos propietarios en fixtures. Usar geometría/colores sint
 |---|---|---|
 | Colisión | Árbol de copa grande/tronco estrecho, raíces descentradas, escala no unitaria y rotación. | No bloquear la copa proyectada; bloquear el contacto y preservar paso junto a él. |
 | Colisión | Arbusto bajo, roca, caja, grupo con huecos transitables, puente sobre vacío. | Conservar colisión útil y pasos respaldados por evidencia; clasificar ambiguos, no forzar desbloqueo. |
+| Arquitectura | Puerta y fachada emparejadas, giro de conjunto, escalas negativas, muelle y terminal. | Alineación de piezas, área anterior de paso libre, reserva separada de colisión; sin alterar la geometría aprobada fuera de la intervención. |
+| Navegación elevada | GND plano con escalera/pasarela RSM practicable; mismo perfil trasladado y girado 180°, barandillas y aeronave suspendida. | Permutar las cuatro esquinas correctamente, continuidad arista a arista, perfil unido al pavimento, sólidos bloqueados y espacio libre recuperado; ningún cambio fuera de la máscara. |
+| Accesos | Warp de fachada ancho y poco profundo, retorno, señal con navegación, puerta de instancia y terminal inactiva. | Área completa transitable, retorno fuera de triggers, coordenada local real para NAVI y marcador solo si salida activa; sin habilitar transporte ni modificar permisos. |
 | Geometría | Desnivel +X, +Y y esquina; ladera con vértices comunes. | Caras reales orientadas correctamente, índices y UV válidos, sin discontinuidad descubierta ni cara redundante. |
 | Material | Atlas de suelo periódico completo, incompleto y atlas de transición; borde oscuro incorporado. | No inferir recortes ausentes; evitar sombra repetida; elegir roles y subteselas válidos. |
 | Material | Transición oblicua tierra/césped, diferentes giros y bordes incompatibles. | Coste de bordes no mayor que selección inicial; conservar forma y semántica; no introducir texturas. |
@@ -66,10 +81,10 @@ Evitar almacenar recursos propietarios en fixtures. Usar geometría/colores sint
 ## 4. Validación en etapas
 
 1. **Datos**: versiones soportadas, dimensiones coherentes, valores finitos, índices válidos, rutas de recursos y minimapa, integridad de archivos realmente exportados.
-2. **Geometría**: vértices compartidos, caras por eje, altura y UV; correspondencia de las cuatro alturas de cada GAT con el GND. Distinguir paredes/laderas intencionadas y excepciones.
+2. **Geometría**: vértices compartidos, caras por eje, altura y UV; correspondencia de las cuatro alturas de cada GAT con el GND. Distinguir paredes/laderas intencionadas y excepciones. En superficies de modelo, validar el perfil GAT de marcha y su continuidad con las aristas adyacentes, no exigir igualdad con un GND que está debajo.
 3. **Movilidad**: reglas GAT de rAthena, borde reservado, componentes y tamaño de componente principal, huellas sólidas, no aumentar bloqueos sin motivo, accesibilidad de entradas/llegadas especificadas. No tratar todos los puentes sobre vacío como errores.
 4. **Acabado**: usos de materiales, evidencia de UV, bordes, periodicidad/sombras pintadas; capas de luz, agua, relieve; diagnóstico de coincidencias, fallbacks y límites.
-5. **Prueba real**: abrir en BrowEdit y en el cliente configurado; revisar cámara desde varios ángulos, caminos, agua/lava en movimiento, minimapa, colisiones y todos los accesos. Regenerar mapcache si cambió el GAT y probar movimiento real en rAthena antes de aceptar el mapa para despliegue.
+5. **Prueba real**: abrir en BrowEdit y en el cliente configurado; revisar cámara desde varios ángulos, caminos, agua/lava en movimiento, minimapa, colisiones y todos los accesos. Regenerar mapcache si cambió el GAT y probar movimiento real en rAthena antes de aceptar el mapa para despliegue. Comprobar que solo cambió el registro afectado del cache si era una reparación localizada; distinguir tipos de celda del cache y alturas de cliente.
 6. **Integración regional**: comprobar los metadatos de acceso contra los warps y puertas del servidor, coordenadas de activación y retorno, ambos sentidos, minimapas, orientación de carteles y su diálogo. Si en el futuro se exportan scripts rAthena, comprobarlos con el parser del emulador: `switch/case` admite etiquetas enteras, no nombres de mapa como cadenas; usar comparaciones `if/else if` de strings o índices numéricos. La validación geométrica no detecta errores de sintaxis de NPC ni sustituye una recarga en un servidor de pruebas.
 
 En el informe separar errores bloqueantes (datos inválidos, recursos obligatorios que faltan, accesos declarados inaccesibles, etc.) y avisos heurísticos (contacto aproximado, perfil con borde pronunciado, atlas no inferible, alias sospechoso). No prometer acabado visual por un `PASS` técnico.
@@ -79,6 +94,8 @@ En el informe separar errores bloqueantes (datos inválidos, recursos obligatori
 | Prioridad | Trabajo | Resultado esperado |
 |---|---|---|
 | P1 | Huellas de contacto RSM y overlay de colisiones | Movimiento natural, sin obstáculos invisibles; huellas aproximadas y diagnósticos claramente identificados. |
+| P1 | Aprendizaje/edición local de perfiles de marcha sobre modelos y overlay GAT por altura | Escaleras, rampas, muelles y plataformas accesibles; diferenciar superficie elevada de suelo GND y huella sólida de reserva. Transformar perfil con evidencia, comprobar bordes y ofrecer reversión. |
+| P2 | Composición arquitectónica y reservas de accesos | Parejas casa/puerta, grupos con transformaciones relativas y zonas de servicio funcionales; conservar parcelas, estructuras y rutas ya aceptadas. |
 | P2 | Perfil de agua/lava y regiones por bioma | Orillas continuas, sin escalones artificiales, GAT y minimapa sincronizados. |
 | P2 | Clasificación de materiales y optimización de UV | Suelos sin sombras repetidas, transiciones coherentes y menor error de borde. |
 | P3 | Auditoría binaria GND/GAT/RSW/BMP, referencias y alias | Evitar caras negras, colisiones desincronizadas y duplicados aparentes; exportar solo los componentes afectados. |

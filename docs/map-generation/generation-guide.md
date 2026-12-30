@@ -1,6 +1,6 @@
 # Diseño y acabado de mapas originales
 
-**Estado:** guía de desarrollo basada en pruebas externas de generación original y revisión en cliente. Las técnicas nuevas descritas aquí no están integradas automáticamente en BrowEdit Mod. La base documentada del editor es v3.707; consultar [historial de versiones](../../README.md) antes de implementar. [Pruebas, evidencia y hoja de ruta](validation-and-roadmap.md).
+**Estado:** guía de desarrollo basada en pruebas externas de generación original y revisión en cliente. Las técnicas nuevas descritas aquí no están integradas automáticamente en BrowEdit Mod. La base documentada del editor es v3.707; consultar [historial de versiones](../../README.md) antes de implementar. [Pruebas, evidencia y hoja de ruta](validation-and-roadmap.md) · [Arquitectura y navegación sobre modelos](architecture-and-multilevel.md).
 
 ## 1. Objetivo y límites
 
@@ -23,7 +23,7 @@ Un acceso debe pertenecer al camino que lo precede, no ser un rectángulo de la 
 - Revisar cada acceso en ambos sentidos, desde su llegada hasta el portal, y comparar con el camino inmediatamente anterior. Una unión ya coherente no necesita modificación.
 - Para eliminar un parche antiguo, revisar conjuntamente material, UV y tinte RGB de la baldosa: sustituir la textura puede dejar una silueta oscura causada por su color previo. Ajustar solo los tintes incongruentes, preservando las sombras reales y lightmaps.
 - Si se añade un destino, crear una bifurcación y una entrada reales; no colocar un warp en medio de un camino sin conexión visual. Abrir únicamente el área GAT imprescindible, conservar la conexión con la componente transitable y retirar solo los modelos que interfieran con la nueva ruta.
-- Utilizar los mismos metadatos de accesos para el plano regional, los puntos del minimapa y los carteles. Diferenciar salidas que comparten un lateral (p. ej., noreste y sureste) e informar del camino real que debe recorrerse en una bifurcación o un ramal sin salida.
+- Utilizar los mismos metadatos de accesos para el plano regional, los puntos del minimapa y los carteles. Comprobar el área entera del trigger y el retorno fuera de ella; para servicios futuros y entradas por puerta/ferry/instancia, ver la [guía de arquitectura y accesos](architecture-and-multilevel.md#4-warps-señales-y-minimapas-como-datos-de-una-misma-ruta). Diferenciar salidas que comparten un lateral (p. ej., noreste y sureste) e informar del camino real que debe recorrerse en una bifurcación o un ramal sin salida.
 
 ## 3. Geometría GND, GAT y RSW
 
@@ -31,7 +31,7 @@ Un acceso debe pertenecer al camino que lo precede, no ser un rectángulo de la 
 - Crear alturas de vértices compartidos para superficies continuas (incluidas las laderas). Para un desnivel deliberado, asignar una cara vertical donde las esquinas de las celdas adyacentes realmente difieran. No cubrir con caras redundantes una ladera continua.
 - En la escritura binaria GND 1.7 probada: tras el índice superior, la primera cara vertical corresponde a +Y de la rejilla, y la segunda a +X. Confirmar la transformación al sistema interno de BrowEdit y la orientación de sus UV. Intercambiarlas produjo superficies negras y cortes en el cliente.
 - Orden: diseñar terreno y reservas → terminar plataformas, bordes y pendientes → construir caras verticales y asignar materiales/UV/lightmaps → interpolar las alturas GAT desde las esquinas finales GND → ajustar modelos/luces y comprobar colisiones.
-- La altura de una celda GAT debe evaluarse sobre la superficie GND que la contiene (interpolación bilineal para el perfil de las muestras). Verificar las cuatro esquinas, no solo el centro. Mantener la navegación de rAthena y distinguir suelo visible de GAT transitable: puentes de modelos, niveles y pasos excepcionales requieren evidencia específica.
+- La altura de una celda GAT debe evaluarse sobre la superficie GND que la contiene (interpolación bilineal para el perfil de las muestras). Verificar las cuatro esquinas, no solo el centro. Mantener la navegación de rAthena y distinguir suelo visible de GAT transitable: puentes de modelos, niveles y pasos excepcionales requieren evidencia específica. La igualdad GND/GAT no es una regla universal: en una escalera o plataforma de modelo la superficie de marcha puede estar elevada respecto al terreno, y debe registrarse y validarse su perfil local, con bordes continuos y límites sólidos. Véase [reparar escalones y plataformas](architecture-and-multilevel.md#3-reparar-escalones-y-plataformas-de-modelos).
 - Ajustar la altura del contacto real de cada modelo, no su pivote abstracto; no trasladar una estructura compuesta pieza a pieza si debe mantener su forma o su plataforma.
 
 ## 4. Materiales y coordenadas UV
@@ -99,7 +99,7 @@ Para medir la huella, aprovechar las caras RSM transformadas por las matrices de
 - Árboles/palmeras: usar tronco y raíces, no la copa. Una fracción inferior del 7,5 % de altura funcionó como punto de partida experimental; adaptar a escala, geometría, raíces y evidencia del original. Bloquear al menos el contacto más cercano si el tronco es subcelda.
 - Rocas, cristales, barriles, cajas y estructuras: usar la banda inferior adecuada y la huella de la parte sólida. En conjuntos unir huellas por pieza; preservar los huecos transitables entre ellas.
 - Vegetación baja y accesorios: permitir el paso solo cuando la evidencia geométrica o GAT observado lo avale. No desbloquear indiscriminadamente objetos sólidos.
-- Estructuras elevadas, puentes y raíles: distinguir apoyos, plataforma transitable y espacio inferior. No confundir caja envolvente con colisión; las estructuras complejas y animadas sin geometría fiable requieren reserva conservadora o intervención manual.
+- Estructuras elevadas, puentes y raíles: distinguir apoyos, plataforma transitable y espacio inferior. No confundir caja envolvente con colisión; las estructuras complejas y animadas sin geometría fiable requieren reserva conservadora o intervención manual. En una aeronave elevada no bloquear todo el suelo por la proyección; una estructura de acceso puede aportar un perfil de GAT transitable con alturas independientes del GND. La reserva de colocación no se exporta como colisión por defecto.
 
 Comprobar presupuesto de bloqueo, corredores, anillo de paso y acceso a los warps después de aceptar cada composición. Ajustar la densidad al área útil; no rellenar el mapa solo para imitar una cantidad de objetos. La colocación horizontal y la huella sólida son independientes de la altura final de apoyo.
 
@@ -120,7 +120,7 @@ Generar el minimapa desde las superficies GND finales, las huellas visuales RSW 
 
 ## 8. Exportación y compatibilidad cliente/servidor
 
-Entregar, para un mapa dependiente de recursos existentes, únicamente los archivos propios del mapa (`GND`, `GAT`, `RSW` y BMP de minimapa en su ruta efectiva). Validar que referencias de texturas/modelos, sonidos e índices de lightmap se resuelvan con el orden y encoding de las fuentes activas. Mantener nombres binarios correctos (incluidas rutas no ASCII).
+Entregar, para un mapa dependiente de recursos existentes, únicamente los archivos propios del mapa (`GND`, `GAT`, `RSW` y BMP de minimapa en su ruta efectiva). Validar que referencias de texturas/modelos, sonidos e índices de lightmap se resuelvan con el orden y encoding de las fuentes activas. Mantener nombres binarios correctos (incluidas rutas no ASCII). Para edificios con puertas, escaleras y conjuntos de embarque, comprobar las transformaciones y el perfil local en el [procedimiento de arquitectura](architecture-and-multilevel.md).
 
 Al exportar bajo un nombre que ya existía, comprobar posibles alias activos de mapas/minimapas en `resnametable.txt`: un archivo generado correcto puede seguir mostrándose como un mapa antiguo si el cliente redirige el recurso. Mostrar destino esperado y destino resuelto; advertir sin modificar automáticamente la tabla de nombres.
 

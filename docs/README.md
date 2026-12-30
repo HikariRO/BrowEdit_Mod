@@ -5,6 +5,7 @@ La documentación de esta carpeta reúne criterios aplicables a futuros mapas, r
 ## Generación de mapas
 
 - [Diseño y acabado de mapas originales](map-generation/generation-guide.md): trazado, relieve, agua, lava, materiales/UV, objetos y colisiones, GND/GAT/RSW y exportación.
+- [Arquitectura, accesos y superficies transitables sobre modelos](map-generation/architecture-and-multilevel.md): granjas e interiores, composición de edificios/puertas, puertos y terminales, escaleras y plataformas elevadas, colisiones y sincronización de accesos.
 - [Validación, pruebas y hoja de ruta](map-generation/validation-and-roadmap.md): lecciones de las pruebas de campo y criterios de aceptación para incorporar esas técnicas al editor.
 
 ## Cómo mantener esta documentación
@@ -15,4 +16,4 @@ La documentación de esta carpeta reúne criterios aplicables a futuros mapas, r
 - No considerar una previsualización, una comprobación binaria o una prueba sintética como una prueba completa en el cliente real.
 - Vincular las incidencias de implementación a estos documentos. Referencia inicial: [incidencia #1](https://github.com/HikariRO/BrowEdit_Mod/issues/1).
 
-Última revisión: 2026-12-29 (aprendizajes de las iteraciones V1–V6.3 de la región de pruebas, accesos, iluminación volcánica y minimapas).
+Última revisión: 2026-12-30 (región V1–V6.3, granja V0.9, puerto V1–V3 e interior Centro V2; composición arquitectónica, navegación, perfiles GAT elevados y pruebas de regresión).
