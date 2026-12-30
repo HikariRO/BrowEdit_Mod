@@ -32,7 +32,10 @@ subprocess.run([sys.executable,"-m","pip","install","--disable-pip-version-check
                 str(root/"hybrid/requirements.txt")],check=True)
 # Run from a different directory without a system Python or user site.
 env=os.environ.copy()
-windows=Path(env["SystemRoot"])
+# CPython normalizes Windows environment keys to uppercase. A regular
+# dict copy no longer performs case-insensitive lookup.
+windows=Path(os.environ.get("SYSTEMROOT") or os.environ["WINDIR"])
+env["SYSTEMROOT"]=str(windows)
 env["PATH"]=os.pathsep.join(map(str,(runtime,windows/"System32",windows)))
 with tempfile.TemporaryDirectory() as d:
     subprocess.run([str(runtime/"python.exe"),"-I","-B","-c",
