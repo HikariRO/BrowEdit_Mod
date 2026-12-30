@@ -441,27 +441,14 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
         // A GAT cell occupies one half of a GND tile.
         return plan.pads.add(r.x0/2,r.y0/2,r.x1/2+1,r.y1/2+1,level);
     };
-    // Reserve a few observed local junction compositions first, without
-    // altering the new path layout or exhausting space for straight runs.
-    if(railwayActive(ref,linearSample)&&!ref.junctions.empty()){
-        auto candidates=positions;
-        for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
-        int cap=(std::min)(8,(std::max)(1,int(floorCells.size())*density/65000));
-        for(int i=0;i<int(ref.junctions.size())&&int(plan.junctions.size())<cap;++i){
-            auto& j=ref.junctions[i];int checked=0;
-            for(int pos:candidates){
-                if(++checked>1200)break;
-                float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
-                auto rect=hro_style::footprint(x,y,(j.x1-j.x0)*0.5f,(j.y1-j.y0)*0.5f);
-                if(!hro_style::clear(layout,rect,plan.used))continue;
-                float level=0;if(!pad(rect,level))continue;
-                hro_style::mark(layout,rect,plan.used);
-                plan.junctions.push_back({i,x,y,level});break;
-            }
-        }
-    }
+    // Learned junctions remain in the reference library, but cannot be
+    // placed independently: their outgoing arms must be connected by a
+    // future route graph with verified mesh joins.
     if(linearSample>=0&&linearSample<int(ref.linear.size())){
         const auto& selected=ref.linear[linearSample];
+        const bool railway=railwayActive(ref,linearSample);
+        auto railBudget=hro_style::railwayBudget(ref.railObjects,ref.sourceFloor,int(positions.size()),density);
+        std::vector<hro_style::Rect> railReservations;
         std::vector<int> variants{linearSample};
         if(railwayActive(ref,linearSample))for(int i=0;i<int(ref.linear.size());++i){
             const auto& m=ref.linear[i];
@@ -475,7 +462,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
         auto candidates=positions;
         for(std::size_t i=candidates.size();i>1;--i)std::swap(candidates[i-1],candidates[rng()%i]);
         if(candidates.size()>20000)candidates.resize(20000);
-        const int desired=(std::min)(90,(std::max)(2,int(floorCells.size())*density/8500));
+        const int desired=railway?railBudget.routes:(std::min)(90,(std::max)(2,int(floorCells.size())*density/8500));
         const hro_style::ClearIndex searchIndex(layout,plan.used);
         bool staticSearch=true;
         auto sample=[&](const LinearSample& m,float x,float y,hro_style::TrackCell& out){
@@ -492,10 +479,18 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
             if(!std::isfinite(m.pitch)||m.pitch<=0||m.pitch>m.length*1.10f)continue;
             for(int pos:candidates){
                 float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
-                auto run=hro_style::trackRun(x,y,m.pitch,m.alongX,18,
+                auto run=hro_style::trackRun(x,y,m.pitch,m.alongX,railway?(std::min)(32,railBudget.pieces):18,
                     [&](float px,float py,hro_style::TrackCell& p){return sample(m,px,py,p);});
-                if(run.size()>=2){runs.push_back({i,int(run.size()),x,y});
-                    plan.maxBeforeRelief=(std::max)(plan.maxBeforeRelief,int(run.size()));}
+                if(run.size()<2)continue;
+                if(railway){
+                    if(!hro_style::usefulRailLength(int(run.size()),m.pitch))continue;
+                    auto rect=hro_style::railBounds(run);
+                    if(!railBudget.permits(int(run.size()),hro_style::railArea(rect))||
+                        !hro_style::railTerminal(layout,searchIndex,rect,m.alongX,false)||
+                        !hro_style::railTerminal(layout,searchIndex,rect,m.alongX,true))continue;
+                }
+                runs.push_back({i,int(run.size()),x,y});
+                plan.maxBeforeRelief=(std::max)(plan.maxBeforeRelief,int(run.size()));
             }
         }
         std::stable_sort(runs.begin(),runs.end(),[&](const Candidate& a,const Candidate& b){
@@ -513,14 +508,20 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
             auto run=hro_style::trackRun(c.x,c.y,m.pitch,m.alongX,c.count,
                 [&](float px,float py,hro_style::TrackCell& p){return sample(m,px,py,p);});
             if(int(run.size())!=c.count)continue;
-            auto rect=run.front().rect;
-            for(auto p:run){
-                rect.x0=(std::min)(rect.x0,p.rect.x0);rect.y0=(std::min)(rect.y0,p.rect.y0);
-                rect.x1=(std::max)(rect.x1,p.rect.x1);rect.y1=(std::max)(rect.y1,p.rect.y1);
+            auto rect=hro_style::railBounds(run);
+            if(railway){
+                if(!railBudget.permits(int(run.size()),hro_style::railArea(rect)))continue;
+                bool separated=true;
+                for(auto other:railReservations)if(!hro_style::separatedRail(rect,other)){separated=false;break;}
+                if(!separated){++plan.reserveReject;continue;}
             }
             if(!hro_style::clear(layout,rect,plan.used)){++plan.spaceReject;continue;}
             float level=0;if(!pad(rect,level)){++plan.padReject;continue;}
             hro_style::mark(layout,rect,plan.used);
+            if(railway){
+                railBudget.consume(int(run.size()),hro_style::railArea(rect));
+                railReservations.push_back(rect);
+            }
             plan.rails.push_back({c.variant,std::move(run),level});
         }
     }
@@ -715,9 +716,9 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
         for(int pass=0;pass<4&&int(pending.size())<target;++pass)for(int pos:candidates){
             if(int(pending.size())>=target)break;
             const auto& m=ref.models[rng()%ref.models.size()];
-            // Suppress independent railway accessories only when the
-            // matching structural layer actually placed that role.
-            if(railway&&((m.role==1&&result.railCarts>0)||(m.role==2&&result.railSupports>0)))continue;
+            // With the railway layer enabled, accessories must belong to
+            // an observed parent rail, even when no suitable site was found.
+            if(railway&&(m.role==1||m.role==2))continue;
             float x=(pos%layout.w)*5+2.5f,y=(pos/layout.w)*5+2.5f;
             auto rect=hro_style::footprint(x,y,m.halfX,m.halfY);
             if(!hro_style::clear(collision,rect,used))continue;

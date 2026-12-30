@@ -41,3 +41,14 @@ HRO_HYBRID_TEST_EXE=/tmp/hro_hybrid_core python tests/test_hybrid.py
 ```
 
 La CI Windows compila y comprueba el runtime incluido en ambos paquetes; después mantiene inspección ZIP y escaneo ClamAV. No publica versiones oficiales desde esta rama. El resultado debe probarse con los recursos autorizados del usuario en el cliente real. No se garantiza una mayor calidad visual hasta esa comprobación.
+
+## Ajuste ferroviario tras la primera prueba visual (30-12-2026)
+
+La selección anterior aceptaba rectas de dos piezas, hasta 90 tramos y cruces independientes; el resultado podía llenar pasillos sin un propósito ferroviario. La búsqueda indexada de espacio no determina el sentido de una instalación.
+
+- Presupuesto independiente: hasta el 60 % de la densidad de piezas de vía observada por celda transitable de referencia, escalado al suelo y a la densidad del destino; huella rectangular total de hasta el 8 % del suelo transitable (ambos límites se reducen con el control de densidad). Máximo de 10 trazados, con un trazado por cada 3500 celdas transitables (al menos uno si hay presupuesto).
+- Rectas de al menos cuatro piezas y 50 unidades de recorrido entre centros; hasta 32 piezas por tramo. Los dos extremos deben quedar junto a un límite del suelo o disponer de espacio lateral para una posible zona de carga. Es una heurística geométrica, no una prueba de uso industrial.
+- Separación mínima entre huellas de tramos independientes: no se colocan vías paralelas demasiado próximas ni cruces sin unión. Se mantienen los modelos de unión aprendidos, pero no se colocan hasta contar con un grafo de conexiones verificadas. Los accesorios ferroviarios reconocidos solo se colocan asociados a su vía.
+- Se preservan las comprobaciones de huella, relieve, colisión, conectividad GAT y diferencia del plano. Las estructuras lineales no ferroviarias conservan su política anterior.
+
+La prueba sintética `tests/plan_rail.cpp` verifica presupuesto, separación, longitud y extremos en pasillo estrecho y zona de carga. No sustituye una prueba visual de generación en Windows. Es deliberadamente conservador: puede dejar pocas vías o ninguna si el plano no admite trazados razonables. La siguiente mejora es un grafo de rutas que conecte estaciones, curvas, desvíos y plataformas con juntas reales; no se simula esa función con piezas aleatorias.
