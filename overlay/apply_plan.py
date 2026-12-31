@@ -1,4 +1,4 @@
-"""Add an independent image-plan import and keep File actions visible."""
+"""Expose one map generation dialog and keep File actions visible."""
 from pathlib import Path
 p=Path("source/browedit/windows/MenuBar.cpp")
 s=p.read_text(encoding="utf-8")
@@ -9,10 +9,8 @@ def replace(a,b):
 s='#include <browedit/HroPlanUI.h>\n'+s
 replace('hotkeyMenuItem(i18n::tr("Open"), HotkeyAction::Global_Load);',
 '''hotkeyMenuItem(i18n::tr("Open"), HotkeyAction::Global_Load);
-        if (ImGui::MenuItem(i18n::spanish?"Nuevo desde minimapa...":"New from minimap..."))
+        if (ImGui::MenuItem(i18n::spanish?"Generar mapa nuevo...":"Generate new map..."))
             hro_plan_ui::open(this);
-        if (ImGui::MenuItem(i18n::spanish?"Generar mapa nuevo desde abierto...":"Generate new map from open map...",nullptr,false,activeMapView!=nullptr))
-            hro_plan_ui::open(this,true);
         if (ImGui::MenuItem(i18n::spanish?"Ultimo informe de generacion":"Last generation report",nullptr,false,!hro_plan_ui::state().report.empty()))
             hro_plan_ui::state().showReport=true;''')
 # Remove the old remake entry and its setup block. The historical patch

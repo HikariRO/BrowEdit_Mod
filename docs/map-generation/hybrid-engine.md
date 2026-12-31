@@ -75,3 +75,29 @@ La prueba en Windows de v3.708 mostró que el mapa de mina generaba 23.622 celda
 - No se activan lámparas por defecto si la referencia carece de luces puntuales. Se conserva el control manual de iluminación local.
 - Pruebas sintéticas: referencia de campo de aproximadamente 56 % transitable, tres semillas con cobertura 54/56/50 % y diferencia 65/66/69 %, una región en todos los casos. Se comprueba también generación determinista, conectividad de obstáculos a diferentes tamaños y densidades y límite teórico de diferencia. No son datos de prt_fild08 ni prueban su aspecto visual.
 - Pendiente: grafo ferroviario conectado, asociaciones de accesorios, arquitectura semántica, agua, navegación multinivel, mejor contraste de luz y persistencia del intérprete Python. No se presenta esta fase como solución completa de esos problemas.
+
+## Generador unificado y biblioteca local (v3.710)
+
+Archivo > **Generar mapa nuevo** reemplaza las dos entradas de generación. La fuente del plano y la fuente de estilo son independientes:
+
+| Modo | Plano | Cambios permitidos |
+|---|---|---|
+| Exacto | Imagen BMP/PNG/JPG/WebP y su previsualización interpretada | Selección explícita de dimensiones, interpretación y pintura por el usuario; ninguna modificación automática de tipos GAT. |
+| Adaptativo | Imagen interpretada | Reparaciones cortas explícitas (hasta 64 nuevas celdas por acción, solo cortes de acantilado), eliminación explícita de pequeñas regiones, decoración con presupuesto de colisiones hasta el 8 % del suelo transitable de entrada. |
+| Libre | Semilla, perfil espacial y cobertura orientativa; opcionalmente estadísticas GAT del mapa abierto | Distribución nueva; con referencia se conservan los umbrales de diferencia/cobertura, sin copiar fragmentos. |
+
+Los tres modos utilizan el constructor GND/GAT/RSW, relieve, bancos, acabados UV, escena contextual, comprobación de colisiones, auditoría Python local y registro en memoria del editor. Se verifica la igualdad exacta del vector de tipos GAT después de la decoración en Exacto y se aborta antes de registrar el mapa si cambia. El plano técnico conserva los tipos originales a resolución GAT nativa (excepto el borde reservado); imágenes artísticas, otras escalas y umbrales interpretan colores y pueden requerir corrección. La igualdad no se extiende a las alturas no presentes en la imagen. Se sigue requiriendo una sola región transitable y ningún color desconocido.
+
+En el modo libre sin referencia, el objetivo de cobertura es orientativo: se exploran candidatos deterministas y se muestra la cobertura obtenida. No se debe confundir con una máscara exacta. La pista estadística opcional del mapa abierto solo afecta al modo libre. El perfil espacial (cueva, arquitectura, exterior) es independiente de los materiales: el usuario puede guardar, por ejemplo, un perfil de hielo o volcánico con cualquier distribución compatible.
+
+### Biblioteca de conocimiento
+
+Se inicia vacía y se guarda **localmente en HRO_BrowEdit/knowledge/**, junto al ejecutable, no en el GRF ni en los datos del cliente. Para crear un perfil, abre una referencia autorizada, deja renderizar los modelos, entra en el diálogo unificado, selecciona «Estilo del mapa abierto», indica un nombre único y pulsa «Guardar conocimiento local». El archivo HROKN1 (*.hrok) contiene paletas de texturas, UV por rol con frecuencias/color, perfil espacial, estadísticas de densidad de objetos y hasta 96 muestras pequeñas medidas, como máximo cuatro por archivo de modelo. No contiene mapas, geometría, imágenes ni componentes JSON arbitrarios.
+
+Al elegir un perfil en otro inicio, se validan nombres y límites, se filtran texturas inexistentes y se comprueba cada modelo mediante la huella de su archivo cargado desde FileIO (detector de cambios, no firma criptográfica). Solo se reconstruyen componentes RswObject/RswModel de las muestras acotadas y compatibles; la colocación se vuelve a someter a las comprobaciones normales. No se restauran vías, conjuntos, sonidos, luz global o conexiones complejas desde el perfil persistente: estos siguen disponibles mediante el mapa abierto en la misma sesión, con las mejoras existentes. Los datos no son un modelo semántico neuronal ni una medición nueva de las mallas. No hay descargas, servicios ni APIs de pago. Una actualización ZIP no incluye la carpeta de perfiles, por lo que extraer encima de la instalación conserva esos archivos.
+
+Las anotaciones agua/árbol/edificio de un plano ilustrado siguen bloqueadas y se representan con superficie visible protegida, con una textura opcional explícita y sin laderas. No equivalen a agua física o edificios generados ni a identificación automática de lava, hielo o ciudades. Los mosaicos GND que contienen parte transitable permanecen como suelo; los tipos GAT por subcelda se conservan.
+
+Se elimina el menú duplicado, el selector duplicado de roca y el control redundante de altura de pared; los controles de reparación solo aparecen en Adaptativo, los parámetros de distribución y diferencia solo en Libre, y los controles de escena únicamente cuando corresponden. Se conserva la edición manual del plano y los formatos de importación.
+
+Pruebas nativas en Linux: igualdad de GAT técnico con tipos especiales, presupuesto cero de Exacto, perfiles de generación sin referencia, determinismo, conectividad, zonas protegidas, roundtrip de biblioteca, rechazo de datos corruptos, perfiles duplicados y rutas inválidas, cambio de huella. Los tests previos de campo, roca, vías y auditoría se mantienen. La integración visual y la carga real de modelos desde el perfil requieren comprobar el ejecutable Windows y los GRF autorizados.

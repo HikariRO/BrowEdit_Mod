@@ -4,6 +4,7 @@
 #include "HroPlanStyle.h"
 #include "HroPlanAssembly.h"
 #include "HroPlanContext.h"
+#include "HroPlanUnified.h"
 #include <iostream>
 #include <browedit/components/RsmRenderer.h>
 #include <browedit/components/BillboardRenderer.h>
@@ -452,7 +453,7 @@ inline bool railwayActive(const Reference& ref,int index){
 }
 inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layout,int w,int h,
         unsigned seed,float relief,int density,int linearSample,bool assemblies,int minCoverage,
-        int minDifference,const hro_minimap::Grid& original){
+        int minDifference,const hro_minimap::Grid& original,hro_unified::Layout layoutMode=hro_unified::Layout::Free){
     StructurePlan plan(layout,w,h,seed,relief);
     if(!hro_minimap::valid(layout)||density<=0)return plan;
     std::mt19937 rng(seed^0x7d671cc3u);
@@ -460,7 +461,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
     for(int y=0;y<layout.h-1;++y)for(int x=0;x<layout.w-1;++x)
         if(hro_minimap::playable(layout,x,y))positions.push_back(y*layout.w+x);
     for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(hro_plan::floor(layout,x,y))floorCells.push_back(y*w+x);
-    plan.budget=int(positions.size()*8/100);
+    plan.budget=hro_unified::collisionBudget(layoutMode,int(positions.size()*8/100));
     if(minCoverage>0){
         int minimum=int((std::size_t(layout.w-1)*(layout.h-1)*minCoverage+99)/100);
         plan.budget=(std::min)(plan.budget,(std::max)(0,int(positions.size())-minimum));

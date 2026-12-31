@@ -6,7 +6,7 @@ Versión personalizada de [BrowEdit3](https://github.com/Borf/BrowEdit3) para cr
 
 Consulta [docs/](docs/README.md) para los criterios de generación de mapas originales, acabados de terreno, agua y lava, colisiones de modelos, pruebas de regresión y mejoras pendientes. Se distinguen las técnicas probadas externamente de las funciones ya integradas en el editor.
 
-**Motor híbrido local en main (v3.709):** consulta el [motor contextual C++/Python](docs/map-generation/hybrid-engine.md), incluidos los resultados de microbenchmarks y los límites actuales. Python se incluye en ambos ZIP; no requiere servicios externos. La rama experimental se conserva como referencia.
+**Motor híbrido local en main (v3.710):** consulta el [motor contextual C++/Python](docs/map-generation/hybrid-engine.md), incluidos los resultados de microbenchmarks y los límites actuales. Python se incluye en ambos ZIP; no requiere servicios externos. La rama experimental se conserva como referencia.
 
 ## Generador procedural
 
@@ -481,3 +481,8 @@ Captura candidatos a curvas/cruces con brazos rectos perpendiculares observados 
 ## v3.707: terreno, paredes y acabados contextuales
 
 El generador de mapas nuevos distingue suelos interiores y de borde, pie de roca, pendientes y caras verticales segun su orientacion. Aprende frecuencias de materiales, coordenadas UV y colores de cada uso; utiliza el UV dominante o un atlas periodico solo si se observaron todas las teselas de una cuadricula regular de origen. Mezcla materiales por zonas continuas en vez de bloques de 4x4. Las laderas tienen una opcion de paredes escalonadas con altura regulable: conserva los vertices de los caminos y plataformas, combina pie inclinado y desnivel vertical mediante caras GND reales, y calcula dichas caras despues de aplicar las correcciones de relieve. La altura del escalon se limita al 60% de la elevacion configurada. Sin escalones se conserva el modo de ladera continua anterior. Se aplican lightmaps a las caras verticales, con atenuacion por altura y sombra de contacto aproximada cerca de la roca. Se aprenden sonidos ambientales del mapa abierto y se colocan en el nuevo espacio transitable con separacion y presupuesto de densidad; no se copian posiciones ni se cambian GAT. Las opciones de acabado, escalones y sonidos se pueden desactivar. El informe muestra caras verticales origen/nuevas, superficies de roca, materiales usados realmente, muestras UV/acabados/atlas, sonidos y paredes iluminadas. No se modifican las reglas ferroviarias ni la importacion desde imagen. No reconstruye atlas incompletos, muros de varias plantas, puentes ni sombras de mallas. Pruebas sinteticas de UV, orientacion de paredes, atlas, discontinuidades, plataformas y vertices transitables.
+
+
+## v3.710 — Generador unificado
+
+Archivo > Generar mapa nuevo: Exacto (respeta tipos GAT del plano interpretado), Adaptativo (reparaciones explícitas y decoración con colisión limitada) o Libre (distribución original incluso sin imagen ni mapa abierto). Estilo manual, mapa abierto o un perfil de conocimiento guardado. La biblioteca local se crea en HRO_BrowEdit/knowledge, no viaja en el ZIP de actualización. Véase [arquitectura y límites](docs/map-generation/hybrid-engine.md#generador-unificado-y-biblioteca-local-v3710).
