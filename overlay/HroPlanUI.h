@@ -30,8 +30,12 @@ inline const char* tr(const char* en,const char* es){return i18n::spanish?es:en;
 struct State {
     bool pending=false,dirty=false;
     hro_unified::Layout layoutMode=hro_unified::Layout::Exact;
-    bool useLayoutReference=false;
+    bool useLayoutReference=false,allowIslands=false;
+    hro_semantic::Purpose purpose=hro_semantic::Purpose::Auto;
+    hro_semantic::Biome biome=hro_semantic::Biome::Temperate;
+    std::string liquidTex;
     int coverage=55,styleChoice=0,adaptedCells=0;
+    long long planningMillis=0;
     char knowledgeName[64]="hro_style";
     std::vector<std::string> knowledgeNames;
     std::string knowledgeSelected,styleLabel;
@@ -39,7 +43,9 @@ struct State {
         hro_scene::Reference scene;
         hro_surface::Library surfaces;
         std::vector<std::string> floors,walls,rocks,alternatives;
-        std::string floorTex,wallTex,rockTex,blackTex;
+        std::string floorTex,wallTex,rockTex,blackTex,liquidTex;
+        hro_semantic::Purpose purpose=hro_semantic::Purpose::Auto;
+        hro_semantic::Biome biome=hro_semantic::Biome::Temperate;
         hro_plan::Family family=hro_plan::Family::Cavern;
         bool rockBanks=false,cliffFinishes=true,hasEnvironment=false;
         int sourceWallFaces=0,wallHeight=40,relief=24,bankRise=65;
@@ -223,6 +229,20 @@ inline void open(BrowEdit* editor){
                     s.rockBanks=rock>=0;s.cliffFinishes=rock>=0;s.relief=16;s.bankRise=40;
                 }
             }
+            if(s.family==hro_plan::Family::Outdoor){
+                s.novelty=55; // initial suggestion only, never relax a chosen threshold
+                if(s.scene.urbanEvidence>=8&&s.scene.urbanEvidence>s.scene.treeEvidence/2){
+                    s.purpose=hro_semantic::Purpose::Urban;s.relief=0;s.rockBanks=false;
+                }
+            }else if(s.family==hro_plan::Family::Cavern&&s.scene.railObjects>=8)s.purpose=hro_semantic::Purpose::Mine;
+            int liquidCount=20;
+            for(int i=0;i<int(rocks.size());++i)if(rocks[i]>liquidCount&&g->textures[i]){
+                auto f=g->textures[i]->file;
+                if(hro_semantic::lavaName(f)||hro_semantic::waterName(f)){
+                    s.liquidTex=f;liquidCount=rocks[i];
+                    if(hro_semantic::lavaName(f))s.biome=hro_semantic::Biome::Volcanic;
+                }
+            }
             if(!heights.empty()){
                 auto mid=heights.begin()+heights.size()/2;
                 std::nth_element(heights.begin(),mid,heights.end());s.wallHeight=int(*mid);
@@ -233,7 +253,7 @@ inline void open(BrowEdit* editor){
         s.active=std::make_unique<State::ActiveStyle>();
         auto& a=*s.active;a.scene=s.scene;a.surfaces=s.surfaces;a.floors=s.floors;a.walls=s.walls;a.rocks=s.rocks;
         a.alternatives=s.rockAlternatives;a.floorTex=s.floorTex;a.wallTex=s.wallTex;a.rockTex=s.rockTex;a.blackTex=s.blackTex;
-        a.family=s.family;a.rockBanks=s.rockBanks;a.cliffFinishes=s.cliffFinishes;a.hasEnvironment=s.hasEnvironment;
+        a.family=s.family;a.purpose=s.purpose;a.biome=s.biome;a.liquidTex=s.liquidTex;a.rockBanks=s.rockBanks;a.cliffFinishes=s.cliffFinishes;a.hasEnvironment=s.hasEnvironment;
         a.sourceWallFaces=s.sourceWallFaces;a.wallHeight=s.wallHeight;a.relief=s.relief;a.bankRise=s.bankRise;
     }
 }
@@ -298,13 +318,15 @@ inline void rebuild(State& s){
     s.w=(std::max)(minSize,(std::min)(512,s.w));s.h=(std::max)(minSize,(std::min)(512,s.h));
     if(!isFree(s)&&!hro_plan::valid(s.raster)){s.plan={};s.stats={};s.dirty=false;return;}
     s.adaptedCells=0;
-    if(isFree(s))s.plan=hro_unified::freePlan(layoutReference(s),s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty,s.organic,s.family,s.coverage);
+    auto planningStart=std::chrono::steady_clock::now();
+    if(isFree(s))s.plan=hro_unified::freePlan(layoutReference(s),s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty,s.organic,s.family,s.coverage,s.purpose,s.biome,!s.liquidTex.empty());
     else{
         s.plan=hro_unified::interpret(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold,s.samples);
         // Adaptive repair is deliberately limited to the explicit button.
         // Exact always starts from the interpreted raster without repair.
     }
     s.stats=hro_plan::scan(s.plan.gat);s.dirty=false;
+    s.planningMillis=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-planningStart).count();
     if(s.rockBanks&&s.stats.regions==1){
         try{
             hro_hybrid::Bytes mask(std::size_t(s.w)*s.h);
@@ -354,16 +376,16 @@ inline std::uint64_t modelFingerprint(const std::string& file){
     return in?hro_knowledge::fingerprint(*in):0;
 }
 inline void selectManual(State& s){
-    s.styleChoice=0;s.styleLabel.clear();s.knowledgeSelected.clear();s.scene={};s.surfaces={};s.floors.clear();s.walls.clear();s.rocks.clear();
+    s.styleChoice=0;s.styleLabel.clear();s.liquidTex.clear();s.knowledgeSelected.clear();s.scene={};s.surfaces={};s.floors.clear();s.walls.clear();s.rocks.clear();
     s.rockAlternatives.clear();s.floorTex.clear();s.wallTex.clear();s.rockTex.clear();s.blackTex.clear();
-    s.hasEnvironment=false;s.localLights=false;s.sourceWallFaces=0;s.linearSample=-1;s.mixMaterials=false;
+    s.hasEnvironment=false;s.localLights=false;s.sourceWallFaces=0;s.linearSample=-1;s.mixMaterials=false;if(isFree(s))s.dirty=true;
 }
 inline void selectActive(State& s){
     if(!s.active)return;
     const auto& a=*s.active;s.styleChoice=1;s.styleLabel=s.referenceName;s.knowledgeSelected.clear();
     s.scene=a.scene;s.surfaces=a.surfaces;s.floors=a.floors;s.walls=a.walls;s.rocks=a.rocks;s.rockAlternatives=a.alternatives;
     s.floorTex=a.floorTex;s.wallTex=a.wallTex;s.rockTex=a.rockTex;s.blackTex=a.blackTex;
-    s.family=a.family;s.rockBanks=a.rockBanks;s.cliffFinishes=a.cliffFinishes;s.sourceWallFaces=a.sourceWallFaces;
+    s.family=a.family;s.purpose=a.purpose;s.biome=a.biome;s.liquidTex=a.liquidTex;s.rockBanks=a.rockBanks;s.cliffFinishes=a.cliffFinishes;s.sourceWallFaces=a.sourceWallFaces;
     s.wallHeight=a.wallHeight;s.relief=a.relief;s.bankRise=a.bankRise;s.hasEnvironment=a.hasEnvironment;
     s.localLights=!s.scene.lights.empty();s.linearSample=s.scene.suggestedLinear;
     s.mixMaterials=s.floors.size()>1||s.walls.size()>1||s.rocks.size()>1;
@@ -372,6 +394,7 @@ inline void selectActive(State& s){
 inline void saveKnowledge(State& s){
     if(s.styleChoice!=1||!s.active)throw std::runtime_error(tr("Select an open reference first.","Selecciona primero el mapa abierto como estilo."));
     hro_knowledge::Record r;r.name=s.knowledgeName;r.family=s.family;r.floors=s.floors;r.walls=s.walls;r.rocks=s.rocks;
+    r.purpose=s.purpose;r.biome=s.biome;r.liquid=s.liquidTex;
     r.surfaces=s.surfaces;r.sourceFloor=s.scene.sourceFloor;r.sourceModels=s.scene.sourceModels;
     auto first=[](std::vector<std::string>& p,const std::string& value){
         if(!hro_knowledge::asset(value)||!util::FileIO::exists("data\\texture\\"+value))return;
@@ -380,12 +403,19 @@ inline void saveKnowledge(State& s){
     first(r.floors,s.floorTex);first(r.walls,s.wallTex);first(r.rocks,s.rockTex);
     std::map<std::string,std::uint64_t> checked;
     std::map<std::string,int> perModel;
-    for(const auto& sample:s.scene.models){
+    std::vector<std::pair<const hro_scene::ModelSample*,bool>> observations;
+    for(const auto& m:s.scene.parcelModels)observations.emplace_back(&m,true);
+    for(const auto& m:s.scene.models)observations.emplace_back(&m,false);
+    int parcels=0;
+    for(auto observation:observations){
         if(r.models.size()>=hro_knowledge::MaxModels)break;
+        const auto& sample=*observation.first;
+        bool parcel=observation.second;
+        if(parcel&&parcels>=32)continue;
         try{
             const auto& object=sample.components.at(0);const auto& model=sample.components.at(1);
             hro_knowledge::Model m;m.file=model.at("fileName").get<std::string>();
-            if(sample.role||hro_style::trackName(m.file)||hro_style::junctionName(m.file)||!hro_knowledge::asset(m.file,true))continue;
+            if((!parcel&&sample.role)||hro_style::trackName(m.file)||hro_style::junctionName(m.file)||!hro_knowledge::asset(m.file,true))continue;
             if(perModel[m.file]>=4)continue;
             if(checked.size()>=hro_knowledge::MaxModels&&checked.find(m.file)==checked.end())continue;
             auto it=checked.find(m.file);
@@ -394,8 +424,8 @@ inline void saveKnowledge(State& s){
             auto rotation=object.at("rotation").get<glm::vec3>(),scale=object.at("scale").get<glm::vec3>();
             m.rotation={rotation.x,rotation.y,rotation.z};m.scale={scale.x,scale.y,scale.z};
             m.halfX=sample.halfX;m.halfY=sample.halfY;m.offsetX=sample.offsetX;m.offsetY=sample.offsetY;
-            m.bottomOffset=sample.bottomOffset;m.walkable=sample.walkable;m.context=sample.context;
-            if(hro_knowledge::validModel(m)){++perModel[m.file];r.models.push_back(std::move(m));}
+            m.bottomOffset=sample.bottomOffset;m.walkable=sample.walkable;m.context=sample.context;m.siteRole=parcel?sample.role:0;
+            if(hro_knowledge::validModel(m)){++perModel[m.file];parcels+=parcel;r.models.push_back(std::move(m));}
         }catch(...){/* A bad sample cannot invalidate a material profile. */}
     }
     hro_knowledge::saveNew(knowledgeDirectory(),r);
@@ -420,16 +450,18 @@ inline void selectKnowledge(State& s,const std::string& name){
         object.scale=glm::vec3(m.scale[0],m.scale[1],m.scale[2]);
         RswModel model(m.file);model.gatCollision=!m.walkable;model.gatType=-1;
         nlohmann::json o=object,j=model;o["type"]="rswobject";j["type"]="rswmodel";
-        scene.models.push_back({nlohmann::json::array({o,j}),m.file,m.halfX,m.halfY,m.offsetX,m.offsetY,
-            m.bottomOffset,m.walkable,0,0,0,0,m.context,false});
+        auto& library=m.siteRole?scene.parcelModels:scene.models;
+        library.push_back({nlohmann::json::array({o,j}),m.file,m.halfX,m.halfY,m.offsetX,m.offsetY,
+            m.bottomOffset,m.walkable,m.siteRole,0,0,0,m.context,false});
     }catch(...){/* Missing or changed assets are never blindly restored. */}
-    selectManual(s);s.styleChoice=2;s.styleLabel=name;s.knowledgeSelected=name;s.family=r.family;
+    selectManual(s);s.styleChoice=2;s.styleLabel=name;s.knowledgeSelected=name;s.family=r.family;s.purpose=r.purpose;s.biome=r.biome;if(available(r.liquid))s.liquidTex=r.liquid;
     s.scene=std::move(scene);s.surfaces=std::move(r.surfaces);s.floors=std::move(r.floors);s.walls=std::move(r.walls);s.rocks=std::move(r.rocks);
     s.floorTex=s.floors.front();s.wallTex=s.walls.empty()?s.floorTex:s.walls.front();
     if(!s.rocks.empty())s.rockTex=s.rocks.front();
     s.rockBanks=s.family!=hro_plan::Family::Architecture&&!s.rocks.empty();
+    if(s.purpose==hro_semantic::Purpose::Urban){s.rockBanks=false;s.relief=0;}
     s.mixMaterials=s.floors.size()>1||s.walls.size()>1||s.rocks.size()>1;
-    s.message="Perfil local: "+name+"; modelos disponibles/verificados: "+std::to_string(s.scene.models.size())+"/"+std::to_string(r.models.size());
+    s.message="Perfil local: "+name+"; modelos disponibles/verificados: "+std::to_string(s.scene.models.size()+s.scene.parcelModels.size())+"/"+std::to_string(r.models.size());
     if(isFree(s))s.dirty=true;
 }
 inline int tile(Gnd* g,short texture,const hro_surface::Finish& f={}){
@@ -449,7 +481,7 @@ inline void create(BrowEdit* editor,State& s){
     if(hro_minimap::valid(layoutReference(s))&&
         std::abs(hro_plan::densityPercent(layoutReference(s))-hro_plan::densityPercent(s.plan.gat))>hro_plan::coverageTolerance(s.family,s.organic))
         throw std::runtime_error(tr("Walkable coverage differs too much; adjust profile or seed.","La superficie transitable difiere demasiado; ajusta perfil o semilla."));
-    if(s.stats.regions!=1||s.plan.unknown)throw std::runtime_error(tr("The plan must have one connected region and no unknown colors.","El plano debe tener una region conectada y ningun color desconocido."));
+    if(s.stats.cells<1||(!s.allowIslands&&s.stats.regions!=1)||s.plan.unknown)throw std::runtime_error(tr("The plan must have walkable cells, allowed regions and no unknown colors.","El plano debe tener celdas transitables, regiones permitidas y ningun color desconocido."));
     if(s.floorTex.empty()||s.wallTex.empty()||!util::FileIO::exists("data\\texture\\"+s.floorTex)||!util::FileIO::exists("data\\texture\\"+s.wallTex))
         throw std::runtime_error(tr("Select two available game textures.","Selecciona dos texturas disponibles del juego."));
     const std::string root="data\\"+name;
@@ -475,7 +507,7 @@ inline void create(BrowEdit* editor,State& s){
     };
     int black=-1;
     if(s.useMaterials){
-        if(s.mixMaterials){append(s.floors,floorIds);append(s.walls,wallIds);}
+        if(s.mixMaterials){if(hro_semantic::resolve(s.purpose,s.family)!=hro_semantic::Purpose::Urban)append(s.floors,floorIds);append(s.walls,wallIds);}
         if(!s.blackTex.empty()&&util::FileIO::exists("data\\texture\\"+s.blackTex))black=addTexture(s.blackTex);
     }
     if(black<0&&util::FileIO::exists("data\\texture\\black.bmp"))black=addTexture("black.bmp");
@@ -486,6 +518,9 @@ inline void create(BrowEdit* editor,State& s){
     }
     std::vector<int> protectedIds=blockedIds;
     if(!s.protectedTex.empty()&&util::FileIO::exists("data\\texture\\"+s.protectedTex))protectedIds={addTexture(s.protectedTex)};
+    std::vector<int> liquidIds=protectedIds;
+    bool hasLiquid=!s.liquidTex.empty()&&util::FileIO::exists("data\\texture\\"+s.liquidTex);
+    if(hasLiquid)liquidIds={addTexture(s.liquidTex)};
     auto oldMaterial=[&](const std::vector<int>& ids,int x,int y){
         unsigned hash=unsigned(x/4)*73856093u ^ unsigned(y/4)*19349663u ^ unsigned(s.seed);
         hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;
@@ -497,7 +532,7 @@ inline void create(BrowEdit* editor,State& s){
     auto structures=hro_scene::prepare(s.scene,s.plan.gat,s.w,s.h,unsigned(s.seed),
         float(s.relief),s.decorationDensity,
         s.linearModels?s.linearSample:-1,s.assemblies,
-        minimum,s.novelty,guide,s.layoutMode);
+        minimum,s.novelty,guide,s.layoutMode,s.decorate?&s.plan:nullptr);
     auto floor=[&](int x,int y){return hro_plan::floor(s.plan.gat,x,y);};
     bool outdoor=s.family==hro_plan::Family::Outdoor;
     bool banksEnabled=s.rockBanks;
@@ -538,18 +573,20 @@ inline void create(BrowEdit* editor,State& s){
     };
     for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x){
         auto c=g->cubes[x][y];bool f=floor(x,y);
-        bool protectedSurface=hro_unified::protectedRole(s.plan,x,y)>=0;
+        int semanticRole=hro_unified::protectedRole(s.plan,x,y);
+        bool protectedSurface=semanticRole>=0;
         bool rocky=banksEnabled&&!f&&!protectedSurface&&banks.visible(x,y);
         rockMask[std::size_t(y)*s.w+x]=rocky;
         auto z=cliffs?hro_surface::cliff(banks,x,y,unsigned(s.seed),float(s.relief),float(s.bankRise),float(s.wallHeight)):
             banksEnabled?banks.cell(x,y,unsigned(s.seed),float(s.relief),float(s.bankRise)):
             hro_relief::cell(x,y,unsigned(s.seed),float(s.relief),(f||outdoor||protectedSurface)?0.0f:-float(s.wallHeight));
         z=structures.pads.apply(x,y,z);
+        if(semanticRole==hro_plan::Water&&hasLiquid)z={float(s.relief+12),float(s.relief+12),float(s.relief+12),float(s.relief+12)}; // static liquid surface
         c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];
         auto floorRole=hro_surface::edge(floorMask,s.w,s.h,x,y)?hro_surface::FloorEdge:hro_surface::Floor;
         auto rockRole=hro_surface::nearDistance(banks,x,y)==0?hro_surface::RockFoot:hro_surface::RockSlope;
         c->tileUp=f?finishTile(floorIds,floorRole,x,y,false):rocky?finishTile(rockIds,rockRole,x,y,true):
-            protectedSurface?finishTile(protectedIds,hro_surface::RockSlope,x,y,false):outdoor?finishTile(blockedIds,hro_surface::RockSlope,x,y,false):
+            protectedSurface?finishTile(semanticRole==hro_plan::Water?liquidIds:protectedIds,hro_surface::Floor,x,y,false):outdoor?finishTile(blockedIds,hro_surface::RockSlope,x,y,false):
             (black>=0?tile(g,short(black)):tile(g,short(floorIds.front()),darkFinish));
         c->tileSide=c->tileFront=-1;
         c->calcNormal();
@@ -622,20 +659,29 @@ inline void create(BrowEdit* editor,State& s){
             tr("Spatial signature difference (lower is closer): ","Diferencia de perfil espacial (menor = mas parecido): ")+std::to_string(hro_plan::spatialDifference(hro_plan::spatialSignature(guide),hro_plan::spatialSignature(s.plan.gat)))+"\n"+
             tr("Lightmaps: ","Lightmaps: ")+std::to_string(result.lightmaps)+"\n"+
             tr("Blocked decoration cells: ","Celdas bloqueadas por decoracion: ")+std::to_string(result.blocked);
+        s.report+="\nModelos de solares aprendidos / colocados: "+std::to_string(s.scene.parcelModels.size())+" / "+std::to_string(result.parcels);
         if(s.linearModels&&s.linearSample>=0&&result.linear==0)s.report+="\n"+std::string(tr("No compatible level strip placed. Check model and relief.","No se coloco ningun tramo nivelado compatible. Revisa modelo y relieve."));
         s.showReport=true;
     }
     hro_minimap::Grid actual=s.plan.gat;
     for(int y=0;y<gat->height;++y)for(int x=0;x<gat->width;++x)
         actual.types[std::size_t(y)*gat->width+x]=hro_minimap::Byte(gat->cubes[x][y]->gatType);
-    if(hro_unified::preserveMask(s.layoutMode)&&!hro_unified::exactMatches(s.plan.gat,actual))
-        throw std::runtime_error(tr("Exact layout changed; generation cancelled.","El GAT exacto cambio; generacion cancelada."));
+    if(hro_plan::scan(actual).regions!=s.stats.regions)throw std::runtime_error("La decoracion altero las regiones transitables.");
+    if((hro_unified::preserveMask(s.layoutMode)||s.stats.regions>1)&&!hro_unified::exactMatches(s.plan.gat,actual))
+        throw std::runtime_error(tr("Protected layout changed; generation cancelled.","El GAT protegido cambio; generacion cancelada."));
+    int semanticWater=0,semanticTrees=0,semanticBuildings=0;
+    for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x){
+        int role=hro_unified::protectedRole(s.plan,x,y);
+        semanticWater+=role==hro_plan::Water;semanticTrees+=role==hro_plan::Tree;semanticBuildings+=role==hro_plan::Building;
+    }
+    s.report+="\nZonas GND (liquido / vegetacion / solares): "+std::to_string(semanticWater)+" / "+std::to_string(semanticTrees)+" / "+std::to_string(semanticBuildings);
     s.report+="\n"+std::string(tr("Cells changed by decoration: ","Celdas cambiadas por decoracion: "))+std::to_string(hro_unified::changedCells(s.plan.gat,actual));
     if(!isFree(s))s.report+="\n"+std::string(tr("Explicit repair cells: ","Celdas reparadas expresamente: "))+std::to_string(s.adaptedCells);
     g->recalculateNormals();map->changed=true;
     const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
 
     s.report+="\n"+std::string(tr("Native generation time: ","Tiempo de generacion C++: "))+std::to_string(elapsed)+" ms";
+    s.report+="\nPlanificacion semantica C++: "+std::to_string(s.planningMillis)+" ms";
     s.report+="\nLaderas: "+std::string(bankResult.python?"Python/SciPy (precalculo verificado contra C++)":"C++ nativo (sin espera)");
     if(bankResult.python)s.report+="; tiempo del precalculo: "+std::to_string(bankResult.millis)+" ms";
     s.showReport=true;
@@ -714,10 +760,20 @@ inline void draw(BrowEdit* editor){
     int family=int(s.family);
     const char* families[]={tr("Cavern","Cueva / mina"),tr("Architecture","Arquitectonico / interior"),tr("Outdoor","Exterior / campo")};
     if(ImGui::Combo(tr("Spatial profile","Perfil espacial"),&family,families,3)){
-        s.family=static_cast<hro_plan::Family>(family);if(isFree(s))s.dirty=true;
+        s.family=static_cast<hro_plan::Family>(family);s.purpose=hro_semantic::Purpose::Auto;if(isFree(s))s.dirty=true;
         if(s.family==hro_plan::Family::Architecture)s.rockBanks=false;
     }
     if(isFree(s)){
+        int purpose=int(s.purpose),biome=int(s.biome);
+        if(ImGui::Combo(tr("Map purpose","Funcion del mapa"),&purpose,tr("Automatic\0Natural landscape\0Town / city\0Interior / castle\0Cavern\0Mine\0","Automatico\0Paisaje natural\0Pueblo / ciudad\0Interior / castillo\0Cueva\0Mina\0"))){
+            s.purpose=static_cast<hro_semantic::Purpose>(purpose);s.dirty=true;
+            if(purpose==1||purpose==2){s.family=hro_plan::Family::Outdoor;if(purpose==2){s.rockBanks=false;s.relief=0;}}
+            else if(purpose==3){s.family=hro_plan::Family::Architecture;s.rockBanks=false;s.relief=0;}
+            else if(purpose>=4)s.family=hro_plan::Family::Cavern;
+        }
+        if(ImGui::Combo(tr("Biome","Bioma"),&biome,tr("Temperate\0Volcanic\0Frozen\0Arid\0","Templado\0Volcanico\0Helado\0Arido\0"))){
+            s.biome=static_cast<hro_semantic::Biome>(biome);s.dirty=true;
+        }
         if(hro_minimap::valid(s.reference)&&ImGui::Checkbox(tr("Guide layout by open map","Guiar distribucion con el mapa abierto"),&s.useLayoutReference))s.dirty=true;
         if(!hro_minimap::valid(layoutReference(s))&&ImGui::SliderInt(tr("Target coverage","Cobertura transitable objetivo"),&s.coverage,20,90,"%d%%"))s.dirty=true;
         if(s.family!=hro_plan::Family::Outdoor){
@@ -884,7 +940,7 @@ inline void draw(BrowEdit* editor){
     }
     if(ImGui::CollapsingHeader(tr("Scene and lighting","Escena e iluminacion"))){
         ImGui::Separator();
-        if(!s.scene.models.empty())ImGui::Checkbox(tr("Place small verified models","Colocar modelos pequenos verificados"),&s.decorate);
+        if(!s.scene.models.empty()||!s.scene.parcelModels.empty())ImGui::Checkbox(tr("Place verified models","Colocar modelos verificados"),&s.decorate);
         if(!s.scene.groups.empty()){
             ImGui::Checkbox(tr("Reuse local model assemblies","Reutilizar conjuntos de modelos"),&s.assemblies);
             ImGui::Text("%s: %d",tr("Detected local assemblies","Conjuntos locales detectados"),int(s.scene.groups.size()));
@@ -913,9 +969,10 @@ inline void draw(BrowEdit* editor){
         if(!s.scene.sounds.empty())ImGui::Checkbox(tr("Place ambient sounds","Colocar sonidos ambientales"),&s.ambientSounds);
         ImGui::SliderInt(tr("Decoration / lighting density","Densidad decoracion / luces"),&s.decorationDensity,0,100,"%d%%");
         if(s.localLights)ImGui::SliderInt(tr("Lightmap brightness","Brillo lightmaps"),&s.brightness,75,180,"%d%%");
+        ImGui::Text("Modelos para solares / vegetacion: %d",int(s.scene.parcelModels.size()));
         ImGui::Text("%s: %d | %s: %d",tr("Eligible model samples","Muestras de modelos aptos"),int(s.scene.models.size()),
             tr("Point light samples","Muestras de luces puntuales"),int(s.scene.lights.size()));
-        if(s.decorate&&s.scene.models.empty())ImGui::TextWrapped("%s",tr("No verified model samples in current style.","No hay muestras de modelos verificadas en el estilo actual."));
+        if(s.decorate&&s.scene.models.empty()&&s.scene.parcelModels.empty())ImGui::TextWrapped("%s",tr("No verified model samples in current style.","No hay muestras de modelos verificadas en el estilo actual."));
         ImGui::TextWrapped("%s",tr("Props reserve collision with a walkable detour. Initial lightmaps are approximate, not a full shadow bake.",
             "La decoracion reserva colision con un rodeo transitable. Lightmaps iniciales aproximados, no un calculo completo de sombras."));
         if(hro_unified::preserveMask(s.layoutMode))ImGui::TextWrapped("%s",tr("Exact: only models that do not alter GAT are accepted.","Exacto: solo se aceptan modelos que no cambian GAT."));
@@ -925,13 +982,21 @@ inline void draw(BrowEdit* editor){
     textureCombo(s,tr("Floor texture","Textura suelo"),s.floorTex);
     if(s.wallTex.empty()&&!s.floorTex.empty())s.wallTex=s.floorTex;
     textureCombo(s,tr("Wall texture","Textura pared"),s.wallTex);
-    if(!isFree(s)&&s.mode==3){
+    if(!isFree(s))ImGui::Checkbox(tr("Allow independent regions (warps not generated)","Permitir regiones independientes (sin crear warps)"),&s.allowIslands);
+    if(isFree(s)||s.mode==3){
+        {
+            auto previous=s.liquidTex;
+            textureCombo(s,tr("Liquid texture (optional)","Textura de agua / lava (opcional)"),s.liquidTex);
+            if(!s.liquidTex.empty()){ImGui::SameLine();if(ImGui::Button(tr("No liquid","Sin liquido")))s.liquidTex.clear();}
+            if(previous!=s.liquidTex&&isFree(s))s.dirty=true;
+        }
         textureCombo(s,tr("Protected surface texture (optional)","Textura zonas protegidas (opcional)"),s.protectedTex);
-        ImGui::TextWrapped("%s",tr("Water, trees and buildings remain blocked; this does not create physical water or buildings.","Agua, arboles y edificios quedan bloqueados; no crea agua fisica ni edificios."));
+        ImGui::TextWrapped("%s",tr("Liquid surfaces are static; buildings and vegetation require compatible measured models.","Liquido estatico; edificios y vegetacion requieren modelos medidos compatibles."));
     }
     if(s.rockBanks)textureCombo(s,tr("Rock texture","Textura roca"),s.rockTex);
     if(ImGui::Button(tr("Create new map","Crear mapa nuevo"))){
         try{
+            if(s.dirty)rebuild(s);
             if(!hro_minimap::valid(s.plan.gat))throw std::runtime_error(tr("Prepare a valid plan first.","Prepara primero un plano valido."));
             create(editor,s);ImGui::CloseCurrentPopup();
         }catch(const std::exception& e){s.message=e.what();}

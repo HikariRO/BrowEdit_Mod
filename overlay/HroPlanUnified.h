@@ -1,5 +1,5 @@
 #pragma once
-#include "HroPlanCore.h"
+#include "HroPlanSemantic.h"
 namespace hro_unified {
 enum class Layout { Exact, Adaptive, Free };
 inline bool imageRequired(Layout mode){return mode!=Layout::Free;}
@@ -12,17 +12,13 @@ inline hro_plan::Plan interpret(const hro_plan::Raster& raster,int w,int h,hro_p
         hro_plan::convert(raster,w,h,interpretation,threshold);
 }
 inline hro_plan::Plan freePlan(const hro_minimap::Grid& reference,int w,int h,unsigned seed,int depth,int passage,
-                               int difference,bool organic,hro_plan::Family family,int coverage){
-    if(hro_minimap::valid(reference))return hro_plan::fromReference(reference,w,h,seed,depth,passage,difference,organic,family);
-    if(family==hro_plan::Family::Outdoor)return hro_plan::openTerrain(w,h,seed,coverage);
-    hro_plan::Plan best;int bestError=101;
-    for(unsigned i=0;i<12;++i){
-        auto candidate=hro_plan::irregularDungeon(w,h,seed+0x9e3779b9u*i,depth,passage,
-            coverage+int(i%6)*8-8,family==hro_plan::Family::Cavern&&organic);
-        int error=std::abs(coverage-hro_plan::densityPercent(candidate.gat));
-        if(error<bestError){bestError=error;best=std::move(candidate);}
-    }
-    return best;
+                               int difference,bool organic,hro_plan::Family family,int coverage,
+                               hro_semantic::Purpose purpose=hro_semantic::Purpose::Auto,
+                               hro_semantic::Biome biome=hro_semantic::Biome::Temperate,bool liquid=false){
+    auto p=hro_semantic::plan(reference,w,h,seed,depth,passage,difference,organic,family,coverage,purpose,biome,liquid);
+    auto resolved=hro_semantic::resolve(purpose,family);
+    if(liquid&&(resolved==hro_semantic::Purpose::Cavern||resolved==hro_semantic::Purpose::Mine))hro_semantic::caveLiquid(p,seed);
+    return p;
 }
 // Keep semantic obstacles separate from cliff/void, even without physical
 // water or building assets. Mixed GAT tiles retain their original GAT.

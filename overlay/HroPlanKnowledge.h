@@ -34,12 +34,15 @@ struct Model {
     std::array<float,3> rotation{},scale{1,1,1};
     float halfX=0,halfY=0,offsetX=0,offsetY=0,bottomOffset=0;
     bool walkable=false;
+    int siteRole=0; // 0 ordinary prop; Tree or Building for blocked lots
     hro_context::Profile context{};
 };
 inline bool validModel(const Model& m){
     auto bound=[](float f,float limit){return std::isfinite(f)&&std::abs(f)<=limit;};
-    if(!asset(m.file,true)||!m.fingerprint||!bound(m.halfX,17.5f)||!bound(m.halfY,17.5f)||
-       m.halfX<=0||m.halfY<=0||!bound(m.offsetX,30)||!bound(m.offsetY,30)||!bound(m.bottomOffset,100))return false;
+    bool parcel=m.siteRole==hro_plan::Tree||m.siteRole==hro_plan::Building;
+    if((m.siteRole!=0&&!parcel)||(parcel&&m.walkable))return false;
+    if(!asset(m.file,true)||!m.fingerprint||!bound(m.halfX,parcel?90.f:17.5f)||!bound(m.halfY,parcel?90.f:17.5f)||
+       m.halfX<=0||m.halfY<=0||!bound(m.offsetX,parcel?60.f:30.f)||!bound(m.offsetY,parcel?60.f:30.f)||!bound(m.bottomOffset,100))return false;
     for(float a:m.rotation)if(!bound(a,3600))return false;
     for(float a:m.scale)if(!bound(a,20)||std::abs(a)<0.001f)return false;
     for(int a:m.context.sides)if(a<0||a>100)return false;
@@ -52,13 +55,18 @@ struct Record {
     hro_surface::Library surfaces;
     std::vector<Model> models;
     int sourceFloor=0,sourceModels=0;
+    hro_semantic::Purpose purpose=hro_semantic::Purpose::Auto;
+    hro_semantic::Biome biome=hro_semantic::Biome::Temperate;
+    std::string liquid;
 };
 inline void fail(){throw std::runtime_error("Biblioteca local: datos invalidos o version no compatible");}
 inline void write(std::ostream& out,const Record& r){
     if(!identifier(r.name)||r.models.size()>MaxModels||int(r.family)<0||int(r.family)>2||
        r.sourceFloor<0||r.sourceFloor>16777216||r.sourceModels<0||r.sourceModels>1000000)fail();
     out.imbue(std::locale::classic());
-    out<<"HROKN1 "<<std::quoted(r.name)<<' '<<int(r.family)<<' '<<r.sourceFloor<<' '<<r.sourceModels<<'\n';
+    if(int(r.purpose)<0||int(r.purpose)>5||int(r.biome)<0||int(r.biome)>3||(!r.liquid.empty()&&!asset(r.liquid)))fail();
+    out<<"HROKN2 "<<std::quoted(r.name)<<' '<<int(r.family)<<' '<<r.sourceFloor<<' '<<r.sourceModels<<' '
+        <<int(r.purpose)<<' '<<int(r.biome)<<' '<<std::quoted(r.liquid)<<'\n';
     auto palette=[&](const std::vector<std::string>& p){
         std::vector<std::string> good;for(const auto& f:p)if(asset(f)&&good.size()<16)good.push_back(f);
         out<<good.size();for(const auto& f:good)out<<' '<<std::quoted(f);out<<'\n';
@@ -84,15 +92,19 @@ inline void write(std::ostream& out,const Record& r){
         out<<' '<<m.halfX<<' '<<m.halfY<<' '<<m.offsetX<<' '<<m.offsetY<<' '<<m.bottomOffset<<' '<<m.walkable
             <<' '<<m.context.valid<<' '<<m.context.openness;
         for(int a:m.context.sides)out<<' '<<a;
-        out<<'\n';
+        out<<' '<<m.siteRole<<'\n';
     }
     if(!out)fail();
 }
 inline Record read(std::istream& in){
     in.imbue(std::locale::classic());Record r;std::string magic;int family;
-    if(!(in>>magic>>std::quoted(r.name)>>family>>r.sourceFloor>>r.sourceModels)||magic!="HROKN1"||!identifier(r.name)||
+    if(!(in>>magic>>std::quoted(r.name)>>family>>r.sourceFloor>>r.sourceModels)||(magic!="HROKN1"&&magic!="HROKN2")||!identifier(r.name)||
        family<0||family>2||r.sourceFloor<0||r.sourceFloor>16777216||r.sourceModels<0||r.sourceModels>1000000)fail();
     r.family=static_cast<hro_plan::Family>(family);
+    const bool version2=magic=="HROKN2";
+    if(version2){int purpose,biome;if(!(in>>purpose>>biome>>std::quoted(r.liquid))||purpose<0||purpose>5||biome<0||biome>3||(!r.liquid.empty()&&!asset(r.liquid)))fail();
+        r.purpose=static_cast<hro_semantic::Purpose>(purpose);r.biome=static_cast<hro_semantic::Biome>(biome);}
+
     auto palette=[&](std::vector<std::string>& p){int n;if(!(in>>n)||n<0||n>16)fail();
         for(int i=0;i<n;++i){std::string f;if(!(in>>std::quoted(f))||!asset(f))fail();p.push_back(std::move(f));}};
     palette(r.floors);palette(r.walls);palette(r.rocks);
@@ -124,6 +136,7 @@ inline Record read(std::istream& in){
            walk<0||walk>1||context<0||context>1)fail();
         m.walkable=walk!=0;m.context.valid=context!=0;
         for(int& a:m.context.sides)if(!(in>>a))fail();
+        if(version2&&!(in>>m.siteRole))fail();
         if(!validModel(m))fail();
         r.models.push_back(std::move(m));
     }

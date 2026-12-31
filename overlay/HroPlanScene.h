@@ -45,6 +45,7 @@ struct SourceLamp {LightSample sample;float x,y,z;};
 struct SceneLamp {LightSample sample;float dx,dy,height;};
 struct Reference {
     std::vector<ModelSample> models;
+    std::vector<ModelSample> parcelModels; // roles: Building or Tree; separate from railroad roles
     std::vector<AssemblyPiece> pieces;
     std::vector<hro_assembly::Group> groups;
     std::vector<hro_context::Profile> groupContext;
@@ -58,6 +59,7 @@ struct Reference {
     std::vector<SoundSample> sounds;
     std::vector<std::vector<SceneLamp>> groupLights;
     int learnedGroupLights=0,neighbourVariants=0,fallbackVariants=0,compactVariants=0;
+    int urbanEvidence=0,treeEvidence=0;
     int sourceFloor=0,sourceModels=0,sourceCarts=0,sourceSupports=0,eligibleCarts=0,eligibleSupports=0,nearAttachments=0;
     int measuredRails=0,verifiedVariants=0,adjustedPitch=0,attachmentHeightReject=0,attachmentBlocked=0;
     std::vector<ModelSample> attachmentModels;
@@ -284,6 +286,37 @@ inline Reference capture(Map* map){
             }
         }
         if(std::abs(lo.y-ground)>8)return;
+        // Observe static structures on already-blocked, approximately level ground.
+        // Never infer physical geometry from a filename; names only distinguish vegetation.
+        if(!role&&gat&&r.parcelModels.size()<512&&dim.x<=180&&dim.z<=180&&dim.y<=240&&
+           (dim.x>35||dim.z>35||dim.y>35)){
+            float cx=(lo.x+hi.x)*0.5f,cy=10*g->height+10-(lo.z+hi.z)*0.5f;
+            float ox=cx-ax,oy=cy-(5*g->height+o->position.z);
+            auto rect=hro_style::footprint(cx,cy,dim.x/2,dim.z/2);
+            bool inside=rect.x0>=1&&rect.y0>=1&&rect.x1<gat->width-2&&rect.y1<gat->height-2;
+            int blocked=0,total=0;
+            for(int y=rect.y0;inside&&y<=rect.y1;++y)for(int x=rect.x0;x<=rect.x1;++x){
+                auto gc=gat->cubes[x][y];auto tc=g->cubes[x/2][y/2];
+                if(!gc||!tc||tc->tileUp<0){inside=false;break;}
+                for(float h:tc->heights)if(!std::isfinite(h)||std::abs(h+ground)>8){inside=false;break;}
+                ++total;blocked+=gc->gatType==1;
+            }
+            bool tree=hro_semantic::treeName(m->fileName);
+            if(inside&&total>0&&blocked*100>=total*(tree?10:35)&&std::abs(ox)<=60&&std::abs(oy)<=60){
+                bool building=hro_semantic::buildingName(m->fileName);
+                // Unknown names stay unclassified unless broad, tall and
+                // substantially blocked; eligible only in explicitly urban lots.
+                bool substantial=dim.x>=35&&dim.z>=35&&dim.y>=25&&blocked*100>=total*60;
+                if(tree||building||substantial){
+                    r.urbanEvidence+=building&&!tree;r.treeEvidence+=tree;
+                    nlohmann::json object=*o,model=*m;
+                    object["type"]="rswobject";model["type"]="rswmodel";model["gatCollision"]=true;model["gatType"]=-1;
+                    r.parcelModels.push_back({nlohmann::json::array({object,model}),m->objectName,
+                        dim.x/2,dim.z/2,ox,oy,lo.y+o->position.y,false,
+                        tree?hro_plan::Tree:hro_plan::Building,o->position.x,o->position.z,o->position.y,sourceField.sample(rect)});
+                }
+            }
+        }
         // A group may include medium equipment and support structures.
         // Capture geometry bounds, not a terrain fragment. Require
         // approximately level, textured ground beneath the whole piece.
@@ -441,7 +474,7 @@ struct StructurePlan {
     hro_minimap::Grid collision;
     std::vector<unsigned char> used;
     std::vector<RailRun> rails;
-    std::vector<GroupSite> groups,junctions;
+    std::vector<GroupSite> groups,junctions,parcels;
     int budget=0,blocked=0,variants=0,learned=0,spaceReject=0,padReject=0,reserveReject=0,maxBeforeRelief=0;
     int contextGroups=0,contextGroupCost=0;
     StructurePlan(const hro_minimap::Grid& g,int w,int h,unsigned seed,float relief):
@@ -453,15 +486,16 @@ inline bool railwayActive(const Reference& ref,int index){
 }
 inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layout,int w,int h,
         unsigned seed,float relief,int density,int linearSample,bool assemblies,int minCoverage,
-        int minDifference,const hro_minimap::Grid& original,hro_unified::Layout layoutMode=hro_unified::Layout::Free){
+        int minDifference,const hro_minimap::Grid& original,hro_unified::Layout layoutMode=hro_unified::Layout::Free,const hro_plan::Plan* semantic=nullptr){
     StructurePlan plan(layout,w,h,seed,relief);
     if(!hro_minimap::valid(layout)||density<=0)return plan;
+    const int expectedRegions=hro_plan::scan(layout).regions;
     std::mt19937 rng(seed^0x7d671cc3u);
     std::vector<int> positions,floorCells;
     for(int y=0;y<layout.h-1;++y)for(int x=0;x<layout.w-1;++x)
         if(hro_minimap::playable(layout,x,y))positions.push_back(y*layout.w+x);
     for(int y=0;y<h;++y)for(int x=0;x<w;++x)if(hro_plan::floor(layout,x,y))floorCells.push_back(y*w+x);
-    plan.budget=hro_unified::collisionBudget(layoutMode,int(positions.size()*8/100));
+    plan.budget=expectedRegions==1?hro_unified::collisionBudget(layoutMode,int(positions.size()*8/100)):0;
     if(minCoverage>0){
         int minimum=int((std::size_t(layout.w-1)*(layout.h-1)*minCoverage+99)/100);
         plan.budget=(std::min)(plan.budget,(std::max)(0,int(positions.size())-minimum));
@@ -586,7 +620,7 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
                 if(cost<0){++plan.reserveReject;continue;}
                 auto undo=[&](){for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx)
                     plan.collision.types[std::size_t(yy)*layout.w+xx]=0;};
-                if(hro_plan::scan(plan.collision).regions!=1||
+                if(hro_plan::scan(plan.collision).regions!=expectedRegions||
                    (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,plan.collision)<minDifference)){
                     undo();++plan.reserveReject;continue;}
                 float level=0;if(!pad(rect,level)){undo();++plan.padReject;continue;}
@@ -598,19 +632,49 @@ inline StructurePlan prepare(const Reference& ref,const hro_minimap::Grid& layou
         }
     }
     // The reserve ring guarantees a detour, but keep a final safety check.
-    if(hro_plan::scan(plan.collision).regions!=1||
+    if(hro_plan::scan(plan.collision).regions!=expectedRegions||
        (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,plan.collision)<minDifference)){
         return StructurePlan(layout,w,h,seed,relief);
     }
+    if(semantic&&!ref.parcelModels.empty()&&semantic->roles.size()==layout.types.size()){
+        std::vector<int> sites;
+        for(int y=2;y<h-2;++y)for(int x=2;x<w-2;++x){
+            int role=hro_unified::protectedRole(*semantic,x,y);
+            if(role==hro_plan::Building||role==hro_plan::Tree)sites.push_back(y*w+x);
+        }
+        // Large buildings first, then small sites. Each accepted footprint
+        // is on a blocked semantic parcel and flattened before construction.
+        std::shuffle(sites.begin(),sites.end(),rng);
+        std::vector<int> order(ref.parcelModels.size());for(int i=0;i<int(order.size());++i)order[i]=i;
+        std::shuffle(order.begin(),order.end(),rng);
+        std::stable_sort(order.begin(),order.end(),[&](int a,int b){
+            const auto& x=ref.parcelModels[a];const auto& y=ref.parcelModels[b];return x.halfX*x.halfY>y.halfX*y.halfY;});
+        int wanted=(std::min)(180,int(sites.size())*density/1800);
+        int checks=0;
+        for(int pass=0;pass<3&&int(plan.parcels.size())<wanted&&checks<80000;++pass)for(int mi:order){
+            if(int(plan.parcels.size())>=wanted||checks>=80000)break;
+            const auto& m=ref.parcelModels[mi];
+            auto offset=std::size_t(rng()%sites.size());
+            for(std::size_t k=0;k<sites.size()&&k<500&&checks<80000;++k,++checks){
+                int pos=sites[(k+offset)%sites.size()];
+                float x=(pos%w)*10+5.f,y=(pos/w)*10+5.f;
+                auto rect=hro_style::footprint(x,y,m.halfX,m.halfY,5.f);
+                if(!hro_semantic::parcel(*semantic,rect.x0,rect.y0,rect.x1,rect.y1,m.role,plan.used))continue;
+                float level=0;if(!pad(rect,level))continue;
+                hro_style::mark(layout,rect,plan.used);plan.parcels.push_back({mi,x,y,level});break;
+            }
+        }
+    }
     return plan;
 }
-struct Result {int contextProps=0,contextPropCost=0,contextLights=0,contextLightCost=0;int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0,compactPieces=0,occlusionCells=0,edgeProps=0,junctions=0,junctionPieces=0,largeGroups=0,sounds=0,wallLightmaps=0;};
+struct Result {int parcels=0;int contextProps=0,contextPropCost=0,contextLights=0,contextLightCost=0;int models=0,lights=0,blocked=0,lightmaps=0,groups=0,linear=0,railPieces=0,props=0,walkableProps=0,anchoredLights=0,longestRail=0,railVariants=0,railCarts=0,railSupports=0,learnedAttachments=0,attachmentSpaceReject=0,attachmentGroundReject=0,attachmentCollisionReject=0,verifiedPieces=0,fallbackPieces=0,sceneLights=0,compactPieces=0,occlusionCells=0,edgeProps=0,junctions=0,junctionPieces=0,largeGroups=0,sounds=0,wallLightmaps=0;};
 inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layout,
         unsigned seed,int density,bool objects,bool lights,int minCoverage,int minDifference,
         const hro_minimap::Grid& original,float brightness,
         const std::vector<unsigned char>& rockMask,int linearSample,bool assemblies,const StructurePlan& structures,bool sounds,bool finishLighting){
     Result result;auto g=map->rootNode->getComponent<Gnd>();auto gat=map->rootNode->getComponent<Gat>();
     auto collision=structures.collision;const int w=g->width,h=g->height;
+    const int expectedRegions=hro_plan::scan(layout).regions;
     (void)assemblies;(void)minCoverage;
     std::mt19937 rng(seed^0x4af39c21u);
     std::vector<unsigned char> floor(std::size_t(w)*h,0);
@@ -712,7 +776,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
                     if(!m.walkable){
                         int cost=hro_assembly::reserve(collision,rect,budget,accessoryUsed);
                         if(!cost){++result.attachmentCollisionReject;continue;}
-                        if(hro_plan::scan(collision).regions!=1||
+                        if(hro_plan::scan(collision).regions!=expectedRegions||
                            (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,collision)<minDifference)){
                             for(int yy=rect.y0;yy<=rect.y1;++yy)for(int xx=rect.x0;xx<=rect.x1;++xx)
                                 collision.types[std::size_t(yy)*layout.w+xx]=0;
@@ -749,6 +813,15 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             n->addComponentsFromJson(data);
             if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
         }
+    }
+    // Already-blocked lots: no collision budget is consumed and exact GAT
+    // stays identical. Emit only the measured model reserved on a flat pad.
+    for(const auto& site:structures.parcels){
+        const auto& m=ref.parcelModels[site.group];auto data=m.components;
+        data[0]["position"]=glm::vec3(site.x-m.offsetX-5*w,site.level+m.bottomOffset,site.y-m.offsetY-5*h);
+        auto n=new Node("HRO_parcel_"+std::to_string(++result.models),map->rootNode);n->addComponentsFromJson(data);
+        if(auto model=n->getComponent<RswModel>())model->objectName=m.objectName;
+        ++result.parcels;anchor(site.x,site.y);
     }
     target=hro_context::remainingProps(target,result.models);
     const hro_context::Field context(layout);
@@ -813,7 +886,7 @@ inline Result apply(Map* map,const Reference& ref,const hro_minimap::Grid& layou
             budget-=blocked;result.blocked+=blocked;
         }
         // Keep the accepted structural layer if decoration invalidates GAT.
-        if(hro_plan::scan(collision).regions!=1||
+        if(hro_plan::scan(collision).regions!=expectedRegions||
            (hro_minimap::valid(original)&&hro_plan::layoutDifference(original,collision)<minDifference)){
             collision=groupCollision;used=groupUsed;pending.clear();result.blocked=groupBlocked;
         }

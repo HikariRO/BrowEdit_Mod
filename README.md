@@ -6,7 +6,7 @@ Versión personalizada de [BrowEdit3](https://github.com/Borf/BrowEdit3) para cr
 
 Consulta [docs/](docs/README.md) para los criterios de generación de mapas originales, acabados de terreno, agua y lava, colisiones de modelos, pruebas de regresión y mejoras pendientes. Se distinguen las técnicas probadas externamente de las funciones ya integradas en el editor.
 
-**Motor híbrido local en main (v3.710):** consulta el [motor contextual C++/Python](docs/map-generation/hybrid-engine.md), incluidos los resultados de microbenchmarks y los límites actuales. Python se incluye en ambos ZIP; no requiere servicios externos. La rama experimental se conserva como referencia.
+**Motor híbrido local en main (v3.711):** consulta el [motor contextual C++/Python](docs/map-generation/hybrid-engine.md), incluidos los resultados de microbenchmarks y los límites actuales. Python se incluye en ambos ZIP; no requiere servicios externos. La rama experimental se conserva como referencia.
 
 ## Generador procedural
 
@@ -486,3 +486,7 @@ El generador de mapas nuevos distingue suelos interiores y de borde, pie de roca
 ## v3.710 — Generador unificado
 
 Archivo > Generar mapa nuevo: Exacto (respeta tipos GAT del plano interpretado), Adaptativo (reparaciones explícitas y decoración con colisión limitada) o Libre (distribución original incluso sin imagen ni mapa abierto). Estilo manual, mapa abierto o un perfil de conocimiento guardado. La biblioteca local se crea en HRO_BrowEdit/knowledge, no viaja en el ZIP de actualización. Véase [arquitectura y límites](docs/map-generation/hybrid-engine.md#generador-unificado-y-biblioteca-local-v3710).
+
+## v3.711 — Planificador semántico
+
+Distribuciones naturales orgánicas, urbanas con plazas/avenidas, interiores con salón y alas, zonas de vegetación/liquido/solares, reserva de modelos grandes y perfiles HROKN2 compatibles con HROKN1. Mantiene Exacto, Adaptativo y Libre. El líquido es estático y los warps se configuran aparte. Consulta [planificación semántica](docs/map-generation/hybrid-engine.md#planificador-semántico-v3711). No se usan APIs ni modelos remotos.
