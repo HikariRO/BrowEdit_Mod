@@ -38,6 +38,7 @@ struct State {
     std::string rockTex;
     int bankWidth=4,bankRise=65;
     int referenceVisual=-1;
+    hro_plan::Family family=hro_plan::Family::Cavern;
     std::vector<std::string> rocks,rockAlternatives;
     hro_scene::Reference scene;
     decltype(Rsw::light) referenceLight{};
@@ -61,13 +62,13 @@ inline State& state(){static State s;return s;}
 inline void open(BrowEdit* editor,bool architecture=false){
     auto& s=state();s=State{};s.pending=true;s.architecture=architecture;s.dirty=architecture;
     if(architecture){
-        hro_minimap_path::copyInput(s.name,"hro_new_dungeon");
+        hro_minimap_path::copyInput(s.name,"hro_new_map");
         s.seed=int(std::chrono::steady_clock::now().time_since_epoch().count()&0x7fffffff);
     }
     if(editor->activeMapView){
         auto map=editor->activeMapView->map;
         s.referenceName=map->name;
-        if(architecture){s.scene=hro_scene::capture(map);s.linearSample=s.scene.suggestedLinear;}
+        if(architecture){s.scene=hro_scene::capture(map);s.linearSample=s.scene.suggestedLinear;if(s.scene.lights.empty())s.localLights=false;}
         if(auto rsw=map->rootNode->getComponent<Rsw>()){
             s.referenceLight=rsw->light;s.referenceFog=rsw->fog;s.hasEnvironment=true;
         }
@@ -96,7 +97,7 @@ inline void open(BrowEdit* editor,bool architecture=false){
                 auto leaf=f.substr(slash==std::string::npos?0:slash+1);
                 std::transform(leaf.begin(),leaf.end(),leaf.begin(),[](char c){return c>='A'&&c<='Z'?char(c+32):c;});
                 if(leaf=="black.bmp")s.blackTex=f;
-                else if(!f.empty()&&f.size()<40)++weights[t];
+                else if(leaf!="backside.bmp"&&!f.empty()&&f.size()<40)++weights[t];
             };
             std::vector<unsigned char> sourceFloor(std::size_t(g->width)*g->height,0);
             if(hro_minimap::valid(s.reference))for(int y=0;y<g->height;++y)for(int x=0;x<g->width;++x)
@@ -110,8 +111,18 @@ inline void open(BrowEdit* editor,bool architecture=false){
                     {p->color.r,p->color.g,p->color.b});
             };
             std::vector<float> heights;
+            long long visibleTop=0;
             for(int y=0;y<g->height;++y)for(int x=0;x<g->width;++x){
                 auto c=g->cubes[x][y];if(!c)continue;
+                int topTexture=texIndex(c->tileUp);
+                if(topTexture>=0){
+                    auto name=g->textures[topTexture]->file;
+                    auto slash=name.find_last_of("/\\");
+                    auto leaf=name.substr(slash==std::string::npos?0:slash+1);
+                    std::transform(leaf.begin(),leaf.end(),leaf.begin(),[](char c){return c>='A'&&c<='Z'?char(c+32):c;});
+                    const auto color=g->tiles[c->tileUp]->color;
+                    if(leaf!="black.bmp"&&leaf!="backside.bmp"&&!leaf.empty()&&(color.r>5||color.g>5||color.b>5))++visibleTop;
+                }
                 if(sourceFloor[std::size_t(y)*g->width+x]){
                     add(c->tileUp,floors);
                     observe(c->tileUp,hro_surface::edge(sourceFloor,g->width,g->height,x,y)?hro_surface::FloorEdge:hro_surface::Floor);
@@ -180,13 +191,13 @@ inline void open(BrowEdit* editor,bool architecture=false){
             else if(!s.rocks.empty())s.rockTex=s.rocks.front();
             if(architecture){
                 s.mixMaterials=s.floors.size()>1||s.walls.size()>1||s.rocks.size()>1;
-                long long visual=0;
-                for(auto n:floors)visual+=n;
-                for(auto n:rocks)visual+=n;
-                s.referenceVisual=int(visual*100/(std::max)(1,g->width*g->height));
-                // Only suggest banks when the reference has substantial
-                // visible blocked terrain; towns can retain vertical walls.
-                s.rockBanks=!s.rocks.empty()&&s.referenceVisual-hro_plan::densityPercent(s.reference)>=10;
+                s.referenceVisual=int(visibleTop*100/(std::max)(1,g->width*g->height));
+                s.family=hro_plan::inferFamily(s.referenceVisual,rock>=0,hro_plan::densityPercent(s.reference));
+                s.rockBanks=s.family!=hro_plan::Family::Architecture&&!s.rocks.empty()&&
+                    s.referenceVisual-hro_plan::densityPercent(s.reference)>=10;
+                if(s.family==hro_plan::Family::Outdoor){
+                    s.rockBanks=rock>=0;s.cliffFinishes=rock>=0;s.relief=16;s.bankRise=40;
+                }
             }
             if(!heights.empty()){
                 auto mid=heights.begin()+heights.size()/2;
@@ -251,7 +262,7 @@ inline void load(State& s){
 inline void rebuild(State& s){
     const int minSize=s.architecture?32:4;
     s.w=(std::max)(minSize,(std::min)(512,s.w));s.h=(std::max)(minSize,(std::min)(512,s.h));
-    if(s.architecture)s.plan=hro_plan::fromReference(s.reference,s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty,s.organic);
+    if(s.architecture)s.plan=hro_plan::fromReference(s.reference,s.w,s.h,unsigned(s.seed),s.rooms,s.passage,s.novelty,s.organic,s.family);
     else if(s.mode==3)s.plan=hro_plan::illustrated(s.raster,s.w,s.h,s.samples);
     else s.plan=hro_plan::convert(s.raster,s.w,s.h,static_cast<hro_plan::Mode>(s.mode),s.threshold);
     s.stats=hro_plan::scan(s.plan.gat);s.dirty=false;
@@ -309,8 +320,8 @@ inline void create(BrowEdit* editor,State& s){
     if(s.architecture&&hro_minimap::valid(s.reference)&&hro_plan::layoutDifference(s.reference,s.plan.gat)<s.novelty)
         throw std::runtime_error(tr("Layout too similar; change seed.","Distribucion demasiado similar; cambia la semilla."));
     if(s.architecture&&hro_minimap::valid(s.reference)&&
-        std::abs(hro_plan::densityPercent(s.reference)-hro_plan::densityPercent(s.plan.gat))>(s.organic?6:15))
-        throw std::runtime_error(tr("Walkable coverage differs too much; adjust rooms or seed.","La superficie transitable difiere demasiado; ajusta salas o semilla."));
+        std::abs(hro_plan::densityPercent(s.reference)-hro_plan::densityPercent(s.plan.gat))>hro_plan::coverageTolerance(s.family,s.organic))
+        throw std::runtime_error(tr("Walkable coverage differs too much; adjust profile or seed.","La superficie transitable difiere demasiado; ajusta perfil o semilla."));
     if(s.stats.regions!=1||s.plan.unknown)throw std::runtime_error(tr("The plan must have one connected region and no unknown colors.","El plano debe tener una region conectada y ningun color desconocido."));
     if(s.floorTex.empty()||s.wallTex.empty()||!util::FileIO::exists("data\\texture\\"+s.floorTex)||!util::FileIO::exists("data\\texture\\"+s.wallTex))
         throw std::runtime_error(tr("Select two available game textures.","Selecciona dos texturas disponibles del juego."));
@@ -340,18 +351,25 @@ inline void create(BrowEdit* editor,State& s){
         if(!s.architecture||s.mixMaterials){append(s.floors,floorIds);append(s.walls,wallIds);}
         if(!s.blackTex.empty()&&util::FileIO::exists("data\\texture\\"+s.blackTex))black=addTexture(s.blackTex);
     }
+    if(s.architecture&&black<0&&util::FileIO::exists("data\\texture\\black.bmp"))black=addTexture("black.bmp");
+    hro_surface::Finish darkFinish{};darkFinish.color={0,0,0};
+    std::vector<int> blockedIds=floorIds;
+    if(s.architecture&&s.family==hro_plan::Family::Outdoor&&s.useMaterials){
+        std::vector<int> observed;append(s.rocks,observed);if(!observed.empty())blockedIds=std::move(observed);
+    }
     auto oldMaterial=[&](const std::vector<int>& ids,int x,int y){
         unsigned hash=unsigned(x/4)*73856093u ^ unsigned(y/4)*19349663u ^ unsigned(s.seed);
         hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;
         if(ids.size()<2||hash%100<75)return ids[0];
         return ids[1+(hash/100)%(ids.size()-1)];
     };
-    int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-(s.organic?6:15));
+    int minimum=(std::max)(0,hro_plan::densityPercent(s.reference)-hro_plan::coverageTolerance(s.family,s.organic));
     auto structures=hro_scene::prepare(s.scene,s.plan.gat,s.w,s.h,unsigned(s.seed),
         s.architecture?float(s.relief):0.0f,s.architecture?s.decorationDensity:0,
         s.architecture&&s.linearModels?s.linearSample:-1,s.architecture&&s.assemblies,
         minimum,s.novelty,s.reference);
     auto floor=[&](int x,int y){return hro_plan::floor(s.plan.gat,x,y);};
+    bool outdoor=s.architecture&&s.family==hro_plan::Family::Outdoor;
     bool banksEnabled=s.architecture&&s.rockBanks;
     std::vector<int> rockIds;
     if(banksEnabled){
@@ -392,19 +410,20 @@ inline void create(BrowEdit* editor,State& s){
         rockMask[std::size_t(y)*s.w+x]=rocky;
         auto z=cliffs?hro_surface::cliff(banks,x,y,unsigned(s.seed),float(s.relief),float(s.bankRise),float(s.wallHeight)):
             banksEnabled?banks.cell(x,y,unsigned(s.seed),float(s.relief),float(s.bankRise)):
-            hro_relief::cell(x,y,unsigned(s.seed),s.architecture?float(s.relief):0.0f,f?0.0f:-float(s.wallHeight));
+            hro_relief::cell(x,y,unsigned(s.seed),s.architecture?float(s.relief):0.0f,(f||outdoor)?0.0f:-float(s.wallHeight));
         if(s.architecture)z=structures.pads.apply(x,y,z);
         c->h1=z[0];c->h2=z[1];c->h3=z[2];c->h4=z[3];
         auto floorRole=hro_surface::edge(floorMask,s.w,s.h,x,y)?hro_surface::FloorEdge:hro_surface::Floor;
         auto rockRole=hro_surface::nearDistance(banks,x,y)==0?hro_surface::RockFoot:hro_surface::RockSlope;
         c->tileUp=f?finishTile(floorIds,floorRole,x,y,false):rocky?finishTile(rockIds,rockRole,x,y,true):
-            (black>=0?tile(g,short(black)):-1);
+            outdoor?finishTile(blockedIds,hro_surface::RockSlope,x,y,false):
+            (black>=0?tile(g,short(black)):s.architecture?tile(g,short(floorIds.front()),darkFinish):-1);
         c->tileSide=c->tileFront=-1;
         c->calcNormal();
     }
     // Assign vertical faces after both adjacent cubes have their final
     // heights, including platform corrections. No degenerate walls.
-    const auto& cliffIds=s.sourceWallFaces>0?wallIds:rockIds;
+    const auto& cliffIds=outdoor&&banksEnabled?rockIds:s.sourceWallFaces>0?wallIds:rockIds;
     for(int y=0;y<s.h;++y)for(int x=0;x<s.w;++x){
         auto c=g->cubes[x][y];bool f=floor(x,y);
         auto eligible=[&](int nx,int ny){
@@ -435,6 +454,7 @@ inline void create(BrowEdit* editor,State& s){
     if(s.architecture){
         auto result=hro_scene::apply(map.get(),s.scene,s.plan.gat,unsigned(s.seed),s.decorationDensity,s.decorate,s.localLights,minimum,s.novelty,s.reference,s.brightness/100.0f,rockMask,s.linearModels?s.linearSample:-1,s.assemblies,structures,s.ambientSounds,s.learnedFinishes);
         s.report=std::string(tr("Reference: ","Referencia: "))+s.referenceName+"\n"+
+            tr("Spatial profile: ","Perfil espacial: ")+(s.family==hro_plan::Family::Outdoor?tr("Outdoor","Exterior"):s.family==hro_plan::Family::Architecture?tr("Architecture","Arquitectonico"):tr("Cavern","Cueva"))+"\n"+
             tr("Rail-named source objects: ","Objetos ferroviarios en origen: ")+std::to_string(s.scene.railObjects)+"\n"+
             tr("Eligible linear variants: ","Variantes lineales aptas: ")+std::to_string(s.scene.linear.size())+"\n"+
             tr("Junction scenes learned / placed / models: ","Conexiones aprendidas / colocadas / modelos: ")+std::to_string(s.scene.junctions.size())+" / "+std::to_string(result.junctions)+" / "+std::to_string(result.junctionPieces)+"\n"+
@@ -538,8 +558,16 @@ inline void draw(BrowEdit* editor){
         if(ImGui::InputInt(tr("Seed","Semilla"),&s.seed))s.dirty=true;
         ImGui::SameLine();
         if(ImGui::Button(tr("New seed","Otra semilla"))){s.seed=int((unsigned(s.seed)+0x9e3779b9u)&0x7fffffffu);s.dirty=true;}
-        if(ImGui::SliderInt(tr("Room complexity","Complejidad de salas"),&s.rooms,2,5))s.dirty=true;
-        if(ImGui::Checkbox(tr("Organic caverns","Cavernas irregulares"),&s.organic))s.dirty=true;
+        int family=int(s.family);
+        const char* families[]={tr("Cavern","Cueva / mina"),tr("Architecture","Arquitectonico / interior"),tr("Outdoor","Exterior / campo")};
+        if(ImGui::Combo(tr("Spatial profile","Perfil espacial"),&family,families,3)){
+            s.family=static_cast<hro_plan::Family>(family);s.dirty=true;
+            if(s.family==hro_plan::Family::Architecture)s.rockBanks=false;
+        }
+        if(s.family!=hro_plan::Family::Outdoor){
+            if(ImGui::SliderInt(tr("Room complexity","Complejidad de salas"),&s.rooms,2,5))s.dirty=true;
+            if(s.family==hro_plan::Family::Cavern&&ImGui::Checkbox(tr("Organic caverns","Cavernas irregulares"),&s.organic))s.dirty=true;
+        }
         ImGui::SliderInt(tr("Terrain relief","Relieve del terreno"),&s.relief,0,30);
         ImGui::Checkbox(tr("Rock banks (non-walkable)","Laderas rocosas (no transitables)"),&s.rockBanks);
         if(s.rockBanks){
@@ -550,8 +578,8 @@ inline void draw(BrowEdit* editor){
             ImGui::TextWrapped("%s",tr("Rock textures sampled from blocked top faces of reference; walkable paths unchanged.",
                 "Texturas de roca tomadas de superficies bloqueadas de referencia; caminos transitables intactos."));
         }
-        if(ImGui::SliderInt(tr("Minimum layout difference","Diferencia minima de distribucion"),&s.novelty,55,80,"%d%%"))s.dirty=true;
-        if(ImGui::SliderInt(tr("Passage width GND","Anchura pasillos GND"),&s.passage,1,4))s.dirty=true;
+        if(ImGui::SliderInt(tr("Minimum layout difference","Diferencia minima de distribucion"),&s.novelty,20,80,"%d%%"))s.dirty=true;
+        if(s.family!=hro_plan::Family::Outdoor&&ImGui::SliderInt(tr("Passage width GND","Anchura pasillos GND"),&s.passage,1,4))s.dirty=true;
     }else{
     ImGui::SetNextItemWidth(340);
     if(ImGui::InputText("##HroPlanImagePath",s.path,sizeof(s.path))){
@@ -674,8 +702,15 @@ inline void draw(BrowEdit* editor){
             ImGui::Text("%s: %d%% / %d%%",tr("Difference / minimum","Diferencia / minimo"),diff,s.novelty);
             ImGui::Text("%s: %d%% / %d%%",tr("Walkable area new / reference","Superficie transitable nueva / referencia"),density,original);
             if(s.referenceVisual>=0)ImGui::Text("%s: %d%%",tr("Reference visible ground","Terreno visible de referencia"),s.referenceVisual);
-            if(diff<s.novelty||std::abs(density-original)>(s.organic?6:15))
-                ImGui::TextWrapped("%s",tr("Candidate not valid. Try another seed or room complexity.","Candidato no valido. Cambia la semilla o complejidad."));
+            int tolerance=hro_plan::coverageTolerance(s.family,s.organic);
+            if(std::abs(density-original)>tolerance)
+                ImGui::TextWrapped("%s (%d %%)",tr("Coverage outside tolerance","Superficie fuera de tolerancia"),tolerance);
+            if(diff<s.novelty){
+                ImGui::TextWrapped("%s",tr("Difference not reached. Try another seed or explicitly lower the minimum.","No se alcanza la diferencia. Prueba otra semilla o reduce el minimo de forma explicita."));
+                int ceiling=hro_plan::maximumDifference(original,(std::max)(0,original-tolerance));
+                if(s.novelty>ceiling+2)
+                    ImGui::TextWrapped("%s: ~%d%%",tr("Approximate mathematical limit due to coverage","Limite matematico aproximado por cobertura"),ceiling);
+            }
         }
         ImGui::Text("%s: %d | %s: %d | %s: %d",tr("Walkable","Transitables"),s.stats.cells,tr("Regions","Regiones"),s.stats.regions,tr("Unknown","Desconocidos"),s.plan.unknown);
     }

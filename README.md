@@ -6,7 +6,7 @@ Versión personalizada de [BrowEdit3](https://github.com/Borf/BrowEdit3) para cr
 
 Consulta [docs/](docs/README.md) para los criterios de generación de mapas originales, acabados de terreno, agua y lava, colisiones de modelos, pruebas de regresión y mejoras pendientes. Se distinguen las técnicas probadas externamente de las funciones ya integradas en el editor.
 
-**Motor híbrido local en main (v3.708):** consulta el [motor contextual C++/Python](docs/map-generation/hybrid-engine.md), incluidos los resultados de microbenchmarks y los límites actuales. Python se incluye en ambos ZIP; no requiere servicios externos. La rama experimental se conserva como referencia.
+**Motor híbrido local en main (v3.709):** consulta el [motor contextual C++/Python](docs/map-generation/hybrid-engine.md), incluidos los resultados de microbenchmarks y los límites actuales. Python se incluye en ambos ZIP; no requiere servicios externos. La rama experimental se conserva como referencia.
 
 ## Generador procedural
 

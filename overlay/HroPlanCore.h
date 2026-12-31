@@ -309,48 +309,104 @@ inline int spatialDifference(const SpatialSignature& a,const SpatialSignature& b
     return std::abs(a.open-b.open)+std::abs(a.narrow-b.narrow)+
         std::abs(a.terminal-b.terminal)+std::abs(a.edge-b.edge);
 }
-// Open terrain candidate: separated obstacle islands leave a connected
-// network of open spaces. This is not a building or water classifier.
+// Distinguish the distribution of accessible space from visible terrain.
+enum class Family { Cavern, Architecture, Outdoor };
+inline Family inferFamily(int visiblePercent,bool observedRock,int walkingPercent){
+    if(visiblePercent>=80)return Family::Outdoor;
+    if(visiblePercent>=0&&!observedRock)return Family::Architecture;
+    if(visiblePercent<0&&walkingPercent>=55)return Family::Outdoor;
+    return Family::Cavern;
+}
+inline int coverageTolerance(Family family,bool organic){
+    return family==Family::Outdoor?6:(family==Family::Architecture||!organic?15:6);
+}
+// Upper bound on Jaccard difference for two coverages, on the same raster.
+// Rounding margin is for advisory UI only; actual acceptance uses the mask.
+inline int maximumDifference(int source,int lowest){
+    int overlap=(std::max)(0,source+lowest-100),united=source+lowest-overlap;
+    return united?100*(united-overlap)/united:0;
+}
+// Connected open terrain: carve independent, rounded obstacle islands
+// inside jittered partitions separated by continuous navigable strips.
+// Rank candidate GND cells globally; stop at the actual coverage target.
 inline Plan openTerrain(int w,int h,unsigned seed,int density){
+    if(w<32||h<32||w>512||h>512)throw std::invalid_argument("outdoor dimensions");
     std::mt19937 rng(seed);
     Plan p{{w*2,h*2,std::vector<hro_minimap::Byte>(std::size_t(w)*h*4,1)},0,{}};
     for(int y=2;y<2*h-2;++y)for(int x=2;x<2*w-2;++x)
         p.gat.types[std::size_t(y)*p.gat.w+x]=0;
-    int target=(std::max)(45,(std::min)(95,density));
+    int target=(std::max)(30,(std::min)(98,density));
     int remaining=(2*w-4)*(2*h-4);
-    int cell=12;
-    for(int y=4;y<h-5;y+=cell)for(int x=4;x<w-5;x+=cell){
-        if(100LL*remaining<=1LL*target*(2*w-1)*(2*h-1))return p;
-        int rw=(std::min)(w-2-x,3+int(rng()%7)),rh=(std::min)(h-2-y,3+int(rng()%7));
-        remaining-=4*rw*rh;
-        for(int yy=2*y;yy<2*(y+rh);++yy)for(int xx=2*x;xx<2*(x+rw);++xx)
-            p.gat.types[std::size_t(yy)*p.gat.w+xx]=1;
+    int needed=(std::max)(0,(remaining-int(1LL*target*(2*w-1)*(2*h-1)/100)+2)/4);
+    struct Candidate {float score;int pos;};
+    std::vector<Candidate> cells;
+    auto boundaries=[&](int size){
+        std::vector<int> b{1};
+        while(size-1-b.back()>30)b.push_back(b.back()+12+int(rng()%15));
+        b.push_back(size-1);return b;
+    };
+    auto xs=boundaries(w),ys=boundaries(h);
+    for(std::size_t row=1;row<ys.size();++row)for(std::size_t col=1;col<xs.size();++col){
+        int l=xs[col-1]+1,r=xs[col]-2,t=ys[row-1]+1,b=ys[row]-2;
+        if(l>r||t>b)continue;
+        float cx=(l+r)*0.5f,cy=(t+b)*0.5f;
+        float rx=(r-l+1)*0.5f,ry=(b-t+1)*0.5f;
+        cx+=rx*(int(rng()%21)-10)/50.0f;cy+=ry*(int(rng()%21)-10)/50.0f;
+        float bias=float(rng()%101)*0.006f;
+        for(int y=t;y<=b;++y)for(int x=l;x<=r;++x){
+            float dx=(x-cx)/rx,dy=(y-cy)/ry;
+            // Rectangularly rounded islands, without holes or disconnected
+            // walkable pockets. Ties are resolved by position.
+            float score=(std::max)(dx*dx,dy*dy)+0.30f*(dx*dx+dy*dy)+bias;
+            cells.push_back({score,y*w+x});
+        }
+    }
+    needed=(std::min)(needed,int(cells.size()));
+    if(needed<int(cells.size()))std::nth_element(cells.begin(),cells.begin()+needed,cells.end(),[](auto a,auto b){
+        return a.score==b.score?a.pos<b.pos:a.score<b.score;});
+    for(int i=0;i<needed;++i){
+        int x=cells[i].pos%w,y=cells[i].pos/w;
+        for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx)
+            p.gat.types[std::size_t(y*2+dy)*p.gat.w+x*2+dx]=1;
     }
     return p;
 }
-inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed,int depth,int passage,int minimum,bool organic=false){
+inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed,int depth,int passage,int minimum,bool organic=false,
+                          Family family=Family::Cavern){
     const int density=hro_minimap::valid(ref)?densityPercent(ref):35;
     const auto sourceSignature=spatialSignature(ref);
     Plan best;int bestScore=-1000000;
-    for(unsigned i=0;i<16;++i){
-        // The extra organic corridors add coverage; explore both small
-        // and large chambers rather than always selecting the sparsest.
-        auto p=irregularDungeon(w,h,seed+0x9e3779b9u*i,depth,passage,
-            density-12+int(i%5)*5+(organic?4:0),organic);
-        if(i>=8&&density>=55&&sourceSignature.open>=350)
-            p=openTerrain(w,h,seed+0x9e3779b9u*i,density-6+int(i%4)*4);
+    const int tolerance=coverageTolerance(family,organic);
+    const unsigned attempts=family==Family::Outdoor?24:16;
+    for(unsigned i=0;i<attempts;++i){
+        const unsigned candidateSeed=seed+0x9e3779b9u*i;
+        // Outside, search terrain with independently distributed islands, not
+        // rooms. In architecture use rectilinear rooms and wider links.
+        Plan p;
+        if(family==Family::Outdoor){
+            int offset=int(i%7)-3;
+            p=openTerrain(w,h,candidateSeed,density+offset*2);
+        }else if(family==Family::Architecture){
+            p=irregularDungeon(w,h,candidateSeed,(std::max)(2,depth-int(i%3)),(std::max)(2,passage),
+                density-4+int(i%5)*7,false);
+        }else{
+            p=irregularDungeon(w,h,candidateSeed,depth,passage,
+                density-12+int(i%5)*5+(organic?4:0),organic);
+            if(i>=8&&density>=55&&sourceSignature.open>=350)
+                p=openTerrain(w,h,candidateSeed,density-6+int(i%4)*4);
+        }
         int delta=hro_minimap::valid(ref)?layoutDifference(ref,p.gat):100;
         int error=std::abs(densityPercent(p.gat)-density);
-        // Prefer candidates satisfying both novelty and coverage, not just
-        // layouts with very little floor. Never silently lower the minimum.
-        // Once the novelty threshold is met, coverage takes precedence.
-        // Do not reward empty floor just because it is very different.
-        int score=organic?
-            ((delta>=minimum&&error<=6)?20000:(delta>=minimum?10000:0))-error*100+(std::min)(delta,minimum)*2:
-            (delta>=minimum?10000:0)+(error<=15?1000:0)+delta-error*5;
-        // Preserve the existing novelty/coverage priority; use spatial character
-        // to rank candidates with nearby coverage and novelty scores.
-        score=score*16-(hro_minimap::valid(ref)?spatialDifference(sourceSignature,spatialSignature(p.gat)):0);
+        // Both hard constraints win. If none pass, prefer a candidate
+        // meeting coverage in outdoor mode, so the UI can report novelty
+        // honestly rather than presenting a sparse cave.
+        int tier=delta>=minimum&&error<=tolerance?2:
+            (family==Family::Outdoor?error<=tolerance:delta>=minimum)?1:0;
+        int score=tier*200000-error*1600+(std::min)(delta,minimum)*32-
+            (hro_minimap::valid(ref)?spatialDifference(sourceSignature,spatialSignature(p.gat)):0);
+        if(family==Family::Cavern&&!organic)
+            score=tier*200000-error*80+delta*16-
+                (hro_minimap::valid(ref)?spatialDifference(sourceSignature,spatialSignature(p.gat)):0);
         if(score>bestScore){bestScore=score;best=std::move(p);}
     }
     return best;
