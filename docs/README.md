@@ -8,6 +8,8 @@ La documentación de esta carpeta reúne criterios aplicables a futuros mapas, r
 - [Arquitectura, accesos y superficies transitables sobre modelos](map-generation/architecture-and-multilevel.md): granjas e interiores, composición de edificios/puertas, puertos y terminales, escaleras y plataformas elevadas, colisiones y sincronización de accesos.
 - [Validación, pruebas y hoja de ruta](map-generation/validation-and-roadmap.md): lecciones de las pruebas de campo y criterios de aceptación para incorporar esas técnicas al editor.
 
+- [Motor híbrido contextual C++/Python](map-generation/hybrid-engine.md): arquitectura, pruebas comparativas, distribución y fases pendientes.
+
 ## Cómo mantener esta documentación
 
 - Registrar el síntoma, su causa (confirmada o hipótesis), solución, método de reproducción y resultado de las pruebas.

@@ -283,14 +283,62 @@ inline int densityPercent(const hro_minimap::Grid& g){
     for(int y=0;y<g.h-1;++y)for(int x=0;x<g.w-1;++x)n+=hro_minimap::playable(g,x,y);
     return int(100LL*n/(std::size_t(g.w-1)*(g.h-1)));
 }
+// A compact, map-independent signature of local navigable space.
+struct SpatialSignature {int open=0,narrow=0,terminal=0,edge=0;};
+inline SpatialSignature spatialSignature(const hro_minimap::Grid& g){
+    SpatialSignature out{};
+    if(!hro_minimap::valid(g))return out;
+    int n=0;
+    const int stride=g.types.size()>262144?2:1;
+    for(int y=0;y<g.h-1;y+=stride)for(int x=0;x<g.w-1;x+=stride){
+        if(!hro_minimap::playable(g,x,y))continue;
+        ++n;int immediate=0,clear=0;
+        for(int d=0;d<4;++d){
+            int dx=(d==0)-(d==1),dy=(d==2)-(d==3);
+            int k=1;for(;k<=4;++k)if(!hro_minimap::playable(g,x+dx*k,y+dy*k))break;
+            immediate+=k>1;clear+=k>4;
+        }
+        out.open+=clear==4;out.narrow+=clear<=2;
+        out.terminal+=immediate<=1;out.edge+=immediate<4;
+    }
+    if(n){out.open=int(1000LL*out.open/n);out.narrow=int(1000LL*out.narrow/n);
+        out.terminal=int(1000LL*out.terminal/n);out.edge=int(1000LL*out.edge/n);}
+    return out;
+}
+inline int spatialDifference(const SpatialSignature& a,const SpatialSignature& b){
+    return std::abs(a.open-b.open)+std::abs(a.narrow-b.narrow)+
+        std::abs(a.terminal-b.terminal)+std::abs(a.edge-b.edge);
+}
+// Open terrain candidate: separated obstacle islands leave a connected
+// network of open spaces. This is not a building or water classifier.
+inline Plan openTerrain(int w,int h,unsigned seed,int density){
+    std::mt19937 rng(seed);
+    Plan p{{w*2,h*2,std::vector<hro_minimap::Byte>(std::size_t(w)*h*4,1)},0,{}};
+    for(int y=2;y<2*h-2;++y)for(int x=2;x<2*w-2;++x)
+        p.gat.types[std::size_t(y)*p.gat.w+x]=0;
+    int target=(std::max)(45,(std::min)(95,density));
+    int remaining=(2*w-4)*(2*h-4);
+    int cell=12;
+    for(int y=4;y<h-5;y+=cell)for(int x=4;x<w-5;x+=cell){
+        if(100LL*remaining<=1LL*target*(2*w-1)*(2*h-1))return p;
+        int rw=(std::min)(w-2-x,3+int(rng()%7)),rh=(std::min)(h-2-y,3+int(rng()%7));
+        remaining-=4*rw*rh;
+        for(int yy=2*y;yy<2*(y+rh);++yy)for(int xx=2*x;xx<2*(x+rw);++xx)
+            p.gat.types[std::size_t(yy)*p.gat.w+xx]=1;
+    }
+    return p;
+}
 inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed,int depth,int passage,int minimum,bool organic=false){
     const int density=hro_minimap::valid(ref)?densityPercent(ref):35;
+    const auto sourceSignature=spatialSignature(ref);
     Plan best;int bestScore=-1000000;
     for(unsigned i=0;i<16;++i){
         // The extra organic corridors add coverage; explore both small
         // and large chambers rather than always selecting the sparsest.
         auto p=irregularDungeon(w,h,seed+0x9e3779b9u*i,depth,passage,
             density-12+int(i%5)*5+(organic?4:0),organic);
+        if(i>=8&&density>=55&&sourceSignature.open>=350)
+            p=openTerrain(w,h,seed+0x9e3779b9u*i,density-6+int(i%4)*4);
         int delta=hro_minimap::valid(ref)?layoutDifference(ref,p.gat):100;
         int error=std::abs(densityPercent(p.gat)-density);
         // Prefer candidates satisfying both novelty and coverage, not just
@@ -300,6 +348,9 @@ inline Plan fromReference(const hro_minimap::Grid& ref,int w,int h,unsigned seed
         int score=organic?
             ((delta>=minimum&&error<=6)?20000:(delta>=minimum?10000:0))-error*100+(std::min)(delta,minimum)*2:
             (delta>=minimum?10000:0)+(error<=15?1000:0)+delta-error*5;
+        // Preserve the existing novelty/coverage priority; use spatial character
+        // to rank candidates with nearby coverage and novelty scores.
+        score=score*16-(hro_minimap::valid(ref)?spatialDifference(sourceSignature,spatialSignature(p.gat)):0);
         if(score>bestScore){bestScore=score;best=std::move(p);}
     }
     return best;

@@ -25,6 +25,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y libwebp-dev
       - name: Test WebP decoding, transparency and invalid files
         run: g++ -std=c++20 -Wall -Wextra -pedantic tests/plan_webp.cpp -lwebp -o /tmp/plan_webp && /tmp/plan_webp
+      - name: Test contextual placement and open terrain
+        run: g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/plan_context.cpp -o /tmp/plan_context && /tmp/plan_context
       - name: Test legacy Korean railway names and measured source repeat pitch
         run: g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/plan_rail.cpp -o /tmp/plan_rail && /tmp/plan_rail
       - name: Test local assembly extraction and collision preservation
@@ -55,6 +57,14 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -pedantic tests/terrain_core.cpp -o /tmp/terrain_core && /tmp/terrain_core
       - name: Test contextual surface UVs and stepped cliffs
         run: g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/plan_surface.cpp -o /tmp/plan_surface && /tmp/plan_surface
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test hybrid distance/audit and native rectangle index
+        run: |
+          python -m pip install --only-binary=:all: -r hybrid/requirements.txt
+          g++ -O2 -std=c++20 -Wall -Wextra -pedantic tests/hybrid_core.cpp -o /tmp/hro_hybrid_core
+          HRO_HYBRID_TEST_EXE=/tmp/hro_hybrid_core python tests/test_hybrid.py
       - name: Test progressive topology-preserving reconstruction
         run: g++ -O2 -std=c++17 -Wall -Wextra -pedantic tests/progressive_core.cpp -o /tmp/progressive_core && /tmp/progressive_core
 
@@ -108,6 +118,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Stage and verify standalone Python runtime
+        shell: pwsh
+        run: |
+          python .github/scripts/package-hybrid.py hybrid-stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install structural remake overlay
         shell: pwsh
@@ -205,7 +221,7 @@ jobs:
       - name: Set build version
         shell: pwsh
         working-directory: source
-        run: Set-Content -Path Version.h -Value '#define VERSION 706'
+        run: Set-Content -Path Version.h -Value '#define VERSION 708'
 
       - name: Build
         working-directory: source
@@ -221,19 +237,21 @@ jobs:
           Copy-Item source/lib/bugtrap/BugTrap-x64.dll "$root/"
           Copy-Item source/data "$root/data" -Recurse
           Copy-Item source/docs "$root/docs" -Recurse
-          "HikariRO BrowEdit Mod v3.707`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          "HikariRO BrowEdit Mod v3.708`nCommit: $env:GITHUB_SHA" | Set-Content "$root/BUILD_INFO.txt"
+          Copy-Item hybrid-stage/hybrid "$root/" -Recurse
           # The update-only package never includes user data or configuration.
           New-Item -ItemType Directory -Force update/HRO_BrowEdit
           Copy-Item "$root/HRO_BrowEdit.exe" update/HRO_BrowEdit/
           Copy-Item "$root/BUILD_INFO.txt" update/HRO_BrowEdit/
+          Copy-Item "$root/hybrid" update/HRO_BrowEdit/ -Recurse
           New-Item -ItemType Directory -Force update/HRO_BrowEdit/docs | Out-Null
           Copy-Item "$root/docs/libwebp-LICENSE.txt","$root/docs/libwebp-PATENTS.txt" update/HRO_BrowEdit/docs/
 
       - name: Create verified release package
         shell: pwsh
         run: |
-          $archive = "HikariRO-BrowEdit-Mod-v3.707.zip"
-          $update = "HikariRO-BrowEdit-Mod-v3.707-update.zip"
+          $archive = "HikariRO-BrowEdit-Mod-v3.708.zip"
+          $update = "HikariRO-BrowEdit-Mod-v3.708-update.zip"
           Compress-Archive -Path dist/HRO_BrowEdit -DestinationPath $archive -Force
           Compress-Archive -Path update/HRO_BrowEdit -DestinationPath $update -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -242,6 +260,8 @@ jobs:
             try {
               $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
               if ($names -notcontains "HRO_BrowEdit/HRO_BrowEdit.exe" -or
+                  $names -notcontains "HRO_BrowEdit/hybrid/runtime/python.exe" -or
+                  $names -notcontains "HRO_BrowEdit/hybrid/worker.py" -or
                   $names -notcontains "HRO_BrowEdit/docs/libwebp-LICENSE.txt" -or
                   $names -notcontains "HRO_BrowEdit/docs/libwebp-PATENTS.txt" -or
                   @($names | Where-Object { $_ -notlike "HRO_BrowEdit/*" }).Count -ne 0 -or
@@ -258,10 +278,10 @@ jobs:
         with:
           name: release-candidate
           path: |
-            HikariRO-BrowEdit-Mod-v3.707.zip
-            HikariRO-BrowEdit-Mod-v3.707-update.zip
-            HikariRO-BrowEdit-Mod-v3.707.zip.sha256
-            HikariRO-BrowEdit-Mod-v3.707-update.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.708.zip
+            HikariRO-BrowEdit-Mod-v3.708-update.zip
+            HikariRO-BrowEdit-Mod-v3.708.zip.sha256
+            HikariRO-BrowEdit-Mod-v3.708-update.zip.sha256
           if-no-files-found: error
 
   security-scan:
@@ -291,6 +311,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref == 'refs/heads/main'
     needs: security-scan
     runs-on: ubuntu-latest
     permissions:
@@ -310,7 +331,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="v3.707"
+          tag="v3.708"
           archive="HikariRO-BrowEdit-Mod-$tag.zip"
           update="HikariRO-BrowEdit-Mod-$tag-update.zip"
           (cd candidate && sha256sum --check ../reports/VERIFIED-SHA256.txt)
@@ -318,4 +339,4 @@ jobs:
             echo "Release already exists; preserve the published files. Do not overwrite or reissue a flagged download."
             exit 0
           fi
-          gh release create "$tag" "candidate/$archive" "candidate/$archive.sha256" "candidate/$update" "candidate/$update.sha256" reports/SECURITY-SCAN.txt reports/VERIFIED-SHA256.txt reports/FILES-SHA256.txt --title "HikariRO BrowEdit Mod $tag" --notes "ZIP completo y actualizacion para instalaciones existentes. No incluye config.json ni imgui.ini. SHA-256 e informe ClamAV incluidos. Una exploracion sin detecciones no garantiza ausencia de malware ni una aprobacion de Safe Browsing." --latest --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+          gh release create "$tag" "candidate/$archive" "candidate/$archive.sha256" "candidate/$update" "candidate/$update.sha256" reports/SECURITY-SCAN.txt reports/VERIFIED-SHA256.txt reports/FILES-SHA256.txt --title "HikariRO BrowEdit Mod $tag" --notes "Motor contextual C++ y Python local integrado. ZIP completo y actualizacion para instalaciones existentes. No incluye config.json ni imgui.ini. SHA-256 e informe ClamAV incluidos. Una exploracion sin detecciones no garantiza ausencia de malware ni una aprobacion de Safe Browsing." --latest --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"

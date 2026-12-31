@@ -12,7 +12,9 @@ replace('hotkeyMenuItem(i18n::tr("Open"), HotkeyAction::Global_Load);',
         if (ImGui::MenuItem(i18n::spanish?"Nuevo desde minimapa...":"New from minimap..."))
             hro_plan_ui::open(this);
         if (ImGui::MenuItem(i18n::spanish?"Generar mapa nuevo desde abierto...":"Generate new map from open map...",nullptr,false,activeMapView!=nullptr))
-            hro_plan_ui::open(this,true);''')
+            hro_plan_ui::open(this,true);
+        if (ImGui::MenuItem(i18n::spanish?"Ultimo informe de generacion":"Last generation report",nullptr,false,!hro_plan_ui::state().report.empty()))
+            hro_plan_ui::state().showReport=true;''')
 # Remove the old remake entry and its setup block. The historical patch
 # remains for upstream compatibility; no user-facing conservative action.
 start=s.index('if (activeMapView && ImGui::MenuItem(i18n::tr("Remake current map...")))')

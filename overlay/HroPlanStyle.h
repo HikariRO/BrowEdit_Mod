@@ -261,6 +261,28 @@ inline bool clear(const hro_minimap::Grid& g,Rect r,const std::vector<unsigned c
     }
     return true;
 }
+// Immutable summed-area table for the candidate-search phase only.
+// Rebuild or use clear() once reservations change.
+struct ClearIndex {
+    int w,h;
+    std::vector<int> sums;
+    ClearIndex(const hro_minimap::Grid& g,const std::vector<unsigned char>& used):
+        w(g.w),h(g.h),sums(std::size_t(w+1)*(h+1),0){
+        for(int y=0;y<h;++y){
+            int row=0;
+            for(int x=0;x<w;++x){
+                auto i=std::size_t(y)*w+x;
+                row+=!hro_minimap::playable(g,x,y)||(!used.empty()&&used[i]);
+                sums[std::size_t(y+1)*(w+1)+x+1]=sums[std::size_t(y)*(w+1)+x+1]+row;
+            }
+        }
+    }
+    bool clear(Rect r)const{
+        if(r.x0<1||r.y0<1||r.x1>=w-2||r.y1>=h-2||r.x0>r.x1||r.y0>r.y1)return false;
+        auto at=[&](int x,int y){return sums[std::size_t(y)*(w+1)+x];};
+        return at(r.x1+1,r.y1+1)-at(r.x0,r.y1+1)-at(r.x1+1,r.y0)+at(r.x0,r.y0)==0;
+    }
+};
 inline void mark(const hro_minimap::Grid& g,Rect r,std::vector<unsigned char>& used){
     for(int y=r.y0;y<=r.y1;++y)for(int x=r.x0;x<=r.x1;++x)used[std::size_t(y)*g.w+x]=1;
 }
@@ -279,6 +301,54 @@ inline std::vector<TrackCell> trackRun(float x,float y,float pitch,bool alongX,i
         run.push_back(p);
     }
     return run;
+}
+// Conservative budget for coherent mining sidings. The reference is an
+// upper bound, not a target to fill every available corridor.
+struct RailwayBudget {
+    int pieces=0, area=0, routes=0;
+    bool permits(int count,int footprintArea)const {
+        return routes>0&&count<=pieces&&footprintArea<=area;
+    }
+    void consume(int count,int footprintArea){pieces-=count;area-=footprintArea;--routes;}
+};
+inline RailwayBudget railwayBudget(int sourceRails,int sourceFloor,int destinationFloor,int density){
+    if(sourceRails<=0||sourceFloor<=0||destinationFloor<=0||density<=0)return {};
+    int d=(std::min)(density,100);
+    int pieces=int((std::min)(1000LL,60LL*sourceRails*destinationFloor*d/(10000LL*sourceFloor)));
+    int area=int(8LL*destinationFloor*d/10000);
+    int routes=(std::min)(10,(std::max)(1,destinationFloor/3500));
+    return {pieces,area,routes};
+}
+inline int railArea(Rect r){return (r.x1-r.x0+1)*(r.y1-r.y0+1);}
+inline Rect railBounds(const std::vector<TrackCell>& run){
+    auto rect=run.front().rect;
+    for(const auto& p:run){
+        rect.x0=(std::min)(rect.x0,p.rect.x0);rect.y0=(std::min)(rect.y0,p.rect.y0);
+        rect.x1=(std::max)(rect.x1,p.rect.x1);rect.y1=(std::max)(rect.y1,p.rect.y1);
+    }
+    return rect;
+}
+inline bool separatedRail(Rect a,Rect b,int gap=4){
+    return a.x1+gap<b.x0||b.x1+gap<a.x0||a.y1+gap<b.y0||b.y1+gap<a.y0;
+}
+inline bool usefulRailLength(int count,float pitch){
+    return count>=4&&std::isfinite(pitch)&&pitch>0&&(count-1)*pitch>=50.0f;
+}
+// A siding must end near a real boundary or have space for a loading
+// area beyond its end. Never assume a turn/switch where none was learned.
+inline bool railTerminal(const hro_minimap::Grid& g,const ClearIndex& index,Rect r,bool alongX,bool positive){
+    int cross=alongX?(r.y0+r.y1)/2:(r.x0+r.x1)/2;
+    int edge=alongX?(positive?r.x1:r.x0):(positive?r.y1:r.y0);
+    int sign=positive?1:-1;
+    auto playable=[&](int along,int lateral){
+        return alongX?hro_minimap::playable(g,along,lateral):hro_minimap::playable(g,lateral,along);
+    };
+    for(int k=1;k<=2;++k)if(!playable(edge+sign*k,cross))return true;
+    int half=(alongX?r.y1-r.y0:r.x1-r.x0)/2+2;
+    int a=edge+sign,b=edge+sign*3;
+    if(a>b)std::swap(a,b);
+    Rect loading=alongX?Rect{a,cross-half,b,cross+half}:Rect{cross-half,a,cross+half,b};
+    return index.clear(loading);
 }
 inline bool fits(const hro_minimap::Grid& g,int x,int y,int radius,const std::vector<unsigned char>& used){
     if(x-radius<0||y-radius<0||x+radius>=g.w||y+radius>=g.h)return false;

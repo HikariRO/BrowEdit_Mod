@@ -67,4 +67,30 @@ int main(){
     assert(neighbourPitch(obs,p[8],true,23).evidence==0);
     for(auto& o:obs)o.bottom=o.cx;
     assert(neighbourPitch(obs,p[0],true,23).evidence==0);
+    // The railway layer has an independent, area-scaled budget, not
+    // a generic decoration target. No tiny pieces or dense parallel runs.
+    auto budget=railwayBudget(500,20000,10000,100);
+    assert(budget.pieces==150&&budget.area==800&&budget.routes==2);
+    assert(!railwayBudget(500,20000,10000,0).permits(4,50));
+    assert(!railwayBudget(500,0,10000,100).permits(4,50));
+    assert(!budget.permits(151,50)&&!budget.permits(4,801));
+    assert(budget.permits(10,100));budget.consume(10,100);
+    assert(budget.pieces==140&&budget.area==700&&budget.routes==1);
+    budget.consume(10,100);assert(!budget.permits(4,50));
+    assert(!usefulRailLength(2,50)&&!usefulRailLength(4,10)&&usefulRailLength(4,20));
+    assert(railArea({2,3,7,5})==18);
+    assert(!separatedRail({2,3,7,5},{2,9,7,11}));
+    assert(separatedRail({2,3,7,5},{2,10,7,12}));
+    hro_minimap::Grid corridor{64,40,std::vector<hro_minimap::Byte>(64*40,1)};
+    for(int y=15;y<=17;++y)for(int x=5;x<=55;++x)corridor.types[y*64+x]=0;
+    ClearIndex ci(corridor,{});
+    Rect mid{15,15,35,17};
+    assert(!railTerminal(corridor,ci,mid,true,false));
+    assert(!railTerminal(corridor,ci,mid,true,true));
+    assert(railTerminal(corridor,ci,{5,15,18,17},true,false));
+    // A lateral expansion beyond the track end is a possible loading area.
+    for(int y=11;y<=21;++y)for(int x=36;x<=42;++x)corridor.types[y*64+x]=0;
+    ClearIndex chamber(corridor,{});
+    assert(railTerminal(corridor,chamber,mid,true,true));
+    assert(!railTerminal(corridor,chamber,mid,true,false));
 }

@@ -1,0 +1,65 @@
+# Motor híbrido local C++/Python y generación contextual
+
+Base: v3.707, commit `5f8af061dfefd8d55f5caf1e7cba1ac6d0684488`. La fase experimental se conservó en hro_hybrid_engine; a partir de v3.708 se integra en main. El ZIP completo y el ZIP de actualización se producen bajo HRO_BrowEdit y conservan la revisión de seguridad. No requieren instalar Python, no hacen descargas al generar mapas y no usan servicios de IA ni APIs.
+
+## Revisión del motor y decisiones
+
+El repositorio aplica un parche y overlays sobre BrowEdit3 v3.639. C++ controla OpenGL, datos GND/GAT/RSW, topología, geometría, ensamblajes, objetos, luces, UV y escritura; Python no sustituye esos lectores ni toca el proyecto activo. Las guías [generación](generation-guide.md), [arquitectura](architecture-and-multilevel.md) y [validación](validation-and-roadmap.md) son la especificación de las siguientes fases. Las pruebas externas no equivalen a funciones integradas en el editor.
+
+- **HroPlanStyle/Scene:** la búsqueda ferroviaria consulta cientos de miles de rectángulos sobre una máscara estable. Un índice acumulado de celdas no disponibles permite responder en O(1) por rectángulo. La selección, los rechazos, la semilla y el orden permanecen iguales. Cuando se comienzan a aceptar y marcar reservas vuelve a la comprobación nativa dinámica. No se usa un índice obsoleto.
+- **HroPlanRock:** Python (SciPy) calcula la distancia Manhattan acotada sobre vértices compartidos mientras se muestra el plano previo. Solo se usa si el resultado ya está listo, la máscara/dimensiones/anchura coinciden y cada valor coincide con C++. Si no, C++ calcula inmediatamente. La comparación redundante es deliberada durante la etapa experimental. Si el usuario cambia el plano o crea antes de recibir respuesta, no espera ni usa datos antiguos.
+- **HroPlanUI:** copia numérica del resultado final (alturas GND, presencia de caras +X/+Y, alturas y tipos GAT) a un worker aislado. Python usa NumPy/SciPy para validar conectividad de cuatro vecinos excluyendo última fila/columna, tipos, finitud, saltos GND sin cara, caras redundantes, interpolación por los dos triángulos del editor y aristas de marcha. Las diferencias de altura GND/GAT son avisos: las plataformas elevadas requieren evidencia del modelo. El informe en castellano añade tiempos, backend de laderas y diagnóstico de hardware. Se puede recuperar en Archivo > Ultimo informe de generacion.
+- **Hardware:** CPU y memoria disponible controlan la decisión de lanzar el precálculo (mínimo 2 procesadores lógicos, 256 MiB disponibles); la auditoría necesita 128 MiB libres. Se informan adaptadores activos y se acotan pools numéricos a un hilo. No se usa GPU en esta etapa (no se justifica añadir CUDA ni descargar modelos). Un trabajo de cada clase como máximo, temporales únicos, timeout de 30 s, ejecución sin shell y sin acceso a los punteros del mapa. Una falta del runtime o fallo Python no invalida el resultado nativo.
+- **Distribución:** Python 3.12 local, NumPy 2.3.5, SciPy 1.17.0, licencias y dependencias incluidas por CI. El intérprete se ejecuta con -I -B y ruta absoluta junto al ejecutable. El runtime se prepara durante la compilación, no durante el uso.
+
+## Prueba comparativa inicial, 30-12-2026
+
+Entorno de pruebas Linux del agente (9 CPU lógicas, ~9,7 GiB RAM), g++ -O2 y Python 3.12.16; no Windows ni cliente Ragnarok. Las cifras son de microbenchmarks, no FPS ni tiempo de generación del editor completo.
+
+| Prueba | Referencia | Experimental | Calidad |
+|---|---:|---:|---|
+| 450.000 consultas de espacio, GAT 1024×1024, ejecución local | 76,36 ms | 4,09 ms construcción + 5,87 ms consultas | 335.506 aceptaciones idénticas, sin divergencias |
+| Laderas GND 512×512, máscara sintética ~27 % suelo (máscaras RNG distintas de densidad comparable para tiempos) | C++ 11,44 ms mediana | SciPy 9,57 ms kernel; 1.247 ms mediana con proceso completo | equivalencia exacta probada en máscaras pequeñas aleatorias, vacías y llenas, anchuras 1/4/12; en editor se verifica cada resultado |
+| Auditoría de mapa sintético 96×80 GND / 192×160 GAT | C++ scan 0,53 ms (solo conectividad) | Python 3,5 ms (auditoría más amplia); 849 ms mediana proceso completo bajo carga | 30.211 celdas, una región, mayor 30.211; sin errores ni avisos de geometría |
+
+El microbenchmark de consultas varía con la carga. La mejora observada en esa operación (aprox. 7,7× en la ejecución citada) no puede extrapolarse a un mapa. Python añade análisis y extensibilidad, no garantiza acelerar el cálculo pequeño. Por eso se anticipa el cálculo en segundo plano y se mantiene C++ como ruta rápida. Los tests no usan recursos propietarios nuevos.
+
+## Próximas fases basadas en las guías
+
+1. **P1:** colisiones por huella de contacto RSM, máscaras de restricciones por objeto, evidencia de superficies elevadas y perfiles de navegación (no asumir dos niveles simultáneos en un GAT). Añadir pruebas sintéticas con escalera y aeronave, no abrir sólidos.
+2. **P2:** familias y conjuntos arquitectónicos, reservas de accesos; perfiles de agua y lava con campos de distancia; elección contextual de texturas/UV y coste de bordes. No copiar geometría ni planos de mapas oficiales.
+3. **P3:** auditoría binaria de índices, referencias, alias, lightmaps, Quadtree RSW (semiextensiones/centros/contención/jerarquía: corrección del puerto V6 confirmada por el usuario) y exportación transaccional. El nuevo worker actual no comprueba RSW ni agua.
+4. **P3/P4:** metadatos de accesos y minimapas, conexiones regionales, perfiles de biomas, pruebas visuales y cliente/servidor. No modificar scripts ni cache del servidor automáticamente.
+5. Medir tiempos de **captura, planificación, relieve, escena, horneado y exportación** de mapas representativos de igual semilla/dimensiones y comprobar memoria, hashes y render real antes de sustituir algoritmos existentes. Mantener el código nativo para las operaciones que gane.
+
+## Repetir pruebas
+
+```bash
+python -m pip install -r hybrid/requirements.txt
+g++ -O2 -std=c++20 tests/hybrid_core.cpp -o /tmp/hro_hybrid_core
+HRO_HYBRID_TEST_EXE=/tmp/hro_hybrid_core python tests/test_hybrid.py
+```
+
+La CI Windows compila y comprueba el runtime incluido en ambos paquetes; después mantiene inspección ZIP y escaneo ClamAV. En main sólo se publica una versión nueva si la compilación, inspección y escaneo tienen éxito; no se sobrescriben versiones existentes. El resultado debe probarse con los recursos autorizados del usuario en el cliente real. No se garantiza una mayor calidad visual hasta esa comprobación.
+
+## Ajuste ferroviario tras la primera prueba visual (30-12-2026)
+
+La selección anterior aceptaba rectas de dos piezas, hasta 90 tramos y cruces independientes; el resultado podía llenar pasillos sin un propósito ferroviario. La búsqueda indexada de espacio no determina el sentido de una instalación.
+
+- Presupuesto independiente: hasta el 60 % de la densidad de piezas de vía observada por celda transitable de referencia, escalado al suelo y a la densidad del destino; huella rectangular total de hasta el 8 % del suelo transitable (ambos límites se reducen con el control de densidad). Máximo de 10 trazados, con un trazado por cada 3500 celdas transitables (al menos uno si hay presupuesto).
+- Rectas de al menos cuatro piezas y 50 unidades de recorrido entre centros; hasta 32 piezas por tramo. Los dos extremos deben quedar junto a un límite del suelo o disponer de espacio lateral para una posible zona de carga. Es una heurística geométrica, no una prueba de uso industrial.
+- Separación mínima entre huellas de tramos independientes: no se colocan vías paralelas demasiado próximas ni cruces sin unión. Se mantienen los modelos de unión aprendidos, pero no se colocan hasta contar con un grafo de conexiones verificadas. Los accesorios ferroviarios reconocidos solo se colocan asociados a su vía.
+- Se preservan las comprobaciones de huella, relieve, colisión, conectividad GAT y diferencia del plano. Las estructuras lineales no ferroviarias conservan su política anterior.
+
+La prueba sintética `tests/plan_rail.cpp` verifica presupuesto, separación, longitud y extremos en pasillo estrecho y zona de carga. No sustituye una prueba visual de generación en Windows. Es deliberadamente conservador: puede dejar pocas vías o ninguna si el plano no admite trazados razonables. La siguiente mejora es un grafo de rutas que conecte estaciones, curvas, desvíos y plataformas con juntas reales; no se simula esa función con piezas aleatorias.
+
+
+## Generación contextual y estructural (v3.708)
+
+- C++ calcula una firma espacial de la máscara transitable (espacio abierto, estrecho, bordes y extremos). La usa para ordenar los candidatos del plano nuevo sin copiar fragmentos ni reducir la diferencia mínima solicitada. Para referencias de cobertura y apertura elevadas se exploran también candidatos de terreno abierto con obstáculos separados, en vez de limitarse a salas y corredores.
+- Un campo de sumas acumuladas consulta en tiempo constante el contexto exterior de la huella de cada conjunto, objeto y lámpara: apertura y cuatro bandas direccionales. No interpreta nombres ni presupone un bioma. La huella interior se excluye para no confundir un objeto sólido con su entorno.
+- Se priorizan conjuntos según contexto observado, con un máximo de 1800 posiciones por conjunto. Los accesorios se escogen entre seis muestras compatibles por posición y se favorecen asociaciones cercanas a conjuntos. Se descuenta el número de modelos estructurales del presupuesto de accesorios sueltos. Colisiones, pendiente, reservas y conectividad mantienen prioridad.
+- Las luces asociadas a conjuntos conservan sus posiciones relativas; el resto se selecciona según entorno. Se anclan luces de vías en extremos y punto medio, en lugar de cada pieza. Las mejoras ferroviarias anteriores siguen vigentes.
+- Python añade métricas independientes del suelo final: porcentaje con distancia Manhattan al obstáculo de hasta dos celdas GAT o de al menos cinco, y rango de alturas P90-P10. Son descriptores, no una calificación de calidad ni validación de niveles. No modifica datos del mapa.
+- Pruebas: tests/plan_context.cpp (suelos abiertos, pasillos, huellas bloqueadas, afinidad, determinismo y conectividad); tests/test_hybrid.py (métricas, máscara vacía y auditoría interoperable). Se conservan las pruebas previas. En el entorno local Linux pasan ambas y los nueve ejecutables relacionados (incluido el puente híbrido). No equivale a compilar el editor Windows.
+- Límites: no es una clasificación semántica de edificios, agua, vegetación o estaciones; no crea navegación real multinivel ni un grafo ferroviario conectado ni garantiza igualdad visual. El generador sigue creando distribuciones originales, no reproducciones de niveles existentes. Requiere validar en Windows mapas de campo, ciudad, interior y mazmorra, con los recursos autorizados del usuario y semillas guardadas.
